@@ -83,16 +83,14 @@ public final class TemporalNetwork {
         public UUID owner;
         public boolean immune;
         public int speed = 100;
-        public int playbackSpeed = 100;
 
         public Status() {}
 
-        public Status(TemporalMode mode, UUID owner, boolean immune, int speed, int playbackSpeed) {
+        public Status(TemporalMode mode, UUID owner, boolean immune, int speed) {
             this.mode = mode;
             this.owner = owner;
             this.immune = immune;
             this.speed = speed;
-            this.playbackSpeed = playbackSpeed;
         }
 
         @Override
@@ -103,8 +101,8 @@ public final class TemporalNetwork {
                 owner = new UUID(buf.readLong(), buf.readLong());
             }
             immune = buf.readBoolean();
-            speed = Math.max(5, Math.min(100, buf.readUnsignedByte()));
-            playbackSpeed = Math.max(25, Math.min(100, buf.readUnsignedByte()));
+            speed = Math.max(5, Math.min(200, buf.readUnsignedByte()));
+            buf.skipBytes(1); // Previous versions sent rewind speed here.
         }
 
         @Override
@@ -117,7 +115,7 @@ public final class TemporalNetwork {
             }
             buf.writeBoolean(immune);
             buf.writeByte(speed);
-            buf.writeByte(playbackSpeed);
+            buf.writeByte(100); // Keep the former rewind-speed field at the fixed 1× rate.
         }
     }
 

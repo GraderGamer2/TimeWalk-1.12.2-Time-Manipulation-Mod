@@ -1,5 +1,8 @@
 package timewalk.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.minecraft.client.multiplayer.ChunkProviderClient;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.world.storage.WorldInfo;
 import org.spongepowered.asm.mixin.Mixin;
@@ -13,6 +16,12 @@ import timewalk.client.ClientTimeline;
 abstract class WorldClientMixin {
     @Unique private long timewalk$time;
     @Unique private long timewalk$totalTime;
+
+    @WrapOperation(method = "tick", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/multiplayer/ChunkProviderClient;tick()Z"))
+    private boolean timewalk$serviceClientChunks(ChunkProviderClient provider, Operation<Boolean> original) {
+        return !ClientTimeline.isExtraWorldStep() && original.call(provider);
+    }
 
     @Inject(method = "tick", at = @At("HEAD"))
     private void timewalk$clockStart(CallbackInfo ci) {

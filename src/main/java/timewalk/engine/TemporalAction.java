@@ -5,5 +5,6 @@ public enum TemporalAction {
     TOGGLE_SLOW,
     HOLD_REWIND,
     RELEASE_REWIND,
-    RESUME
+    RESUME,
+    TOGGLE_FAST
 }

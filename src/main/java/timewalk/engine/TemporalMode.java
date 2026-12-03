@@ -4,5 +4,6 @@ public enum TemporalMode {
     NORMAL,
     STOPPED,
     SLOWED,
-    REWINDING
+    REWINDING,
+    ACCELERATED
 }

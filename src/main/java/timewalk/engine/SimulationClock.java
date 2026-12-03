@@ -12,15 +12,12 @@ public final class SimulationClock {
         return remainder;
     }
 
-    public boolean advance(int percent) {
-        if (percent < 0 || percent > 100) {
-            throw new IllegalArgumentException("Speed must be in [0, 100]");
+    public int advance(int percent) {
+        if (percent < 0 || percent > 200) {
+            throw new IllegalArgumentException("Speed must be in [0, 200]");
         }
-        remainder += percent;
-        if (remainder < 100) {
-            return false;
-        }
-        remainder -= 100;
-        return true;
+        int accumulated = remainder + percent;
+        remainder = accumulated % 100;
+        return accumulated / 100;
     }
 }

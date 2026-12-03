@@ -26,6 +26,7 @@ public final class ClientProxy extends CommonProxy {
     private final KeyBinding stopKey = new KeyBinding("key.timewalk.stop", KeyConflictContext.IN_GAME, Keyboard.KEY_G, CATEGORY);
     private final KeyBinding slowKey = new KeyBinding("key.timewalk.slow", KeyConflictContext.IN_GAME, Keyboard.KEY_H, CATEGORY);
     private final KeyBinding rewindKey = new KeyBinding("key.timewalk.rewind", KeyConflictContext.IN_GAME, Keyboard.KEY_J, CATEGORY);
+    private final KeyBinding fastKey = new KeyBinding("key.timewalk.fast", KeyConflictContext.IN_GAME, Keyboard.KEY_K, CATEGORY);
     private boolean held;
     private int refresh;
 
@@ -34,6 +35,7 @@ public final class ClientProxy extends CommonProxy {
         ClientRegistry.registerKeyBinding(stopKey);
         ClientRegistry.registerKeyBinding(slowKey);
         ClientRegistry.registerKeyBinding(rewindKey);
+        ClientRegistry.registerKeyBinding(fastKey);
         MinecraftForge.EVENT_BUS.register(this);
     }
 
@@ -116,6 +118,9 @@ public final class ClientProxy extends CommonProxy {
             }
             while (slowKey.isPressed()) {
                 send(TemporalAction.TOGGLE_SLOW);
+            }
+            while (fastKey.isPressed()) {
+                send(TemporalAction.TOGGLE_FAST);
             }
         }
         boolean pressed = game.currentScreen == null && rewindKey.isKeyDown();

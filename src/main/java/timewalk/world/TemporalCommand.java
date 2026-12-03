@@ -43,6 +43,7 @@ public final class TemporalCommand extends CommandBase {
         TemporalAction action = switch (args[0]) {
             case "stop" -> TemporalAction.TOGGLE_STOP;
             case "slow" -> TemporalAction.TOGGLE_SLOW;
+            case "fast" -> TemporalAction.TOGGLE_FAST;
             case "resume" -> TemporalAction.RESUME;
             default -> throw new WrongUsageException(getUsage(sender));
         };
@@ -51,6 +52,6 @@ public final class TemporalCommand extends CommandBase {
 
     @Override
     public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, BlockPos pos) {
-        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "stop", "slow", "resume") : Collections.emptyList();
+        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "stop", "slow", "fast", "resume") : Collections.emptyList();
     }
 }

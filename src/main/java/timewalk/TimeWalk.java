@@ -2,6 +2,7 @@ package timewalk;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.SidedProxy;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
@@ -10,10 +11,13 @@ import net.minecraftforge.fml.common.event.FMLServerStoppedEvent;
 import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import timewalk.config.TimeWalkConfig;
 import timewalk.net.TemporalNetwork;
 import timewalk.world.TemporalCommand;
 import timewalk.world.TemporalEvents;
 import timewalk.world.TemporalServer;
+
+import java.io.File;
 
 @Mod(modid = TimeWalk.ID, name = "TimeWalk", acceptedMinecraftVersions = "[1.12.2]",
     guiFactory = "timewalk.client.TimeWalkConfigGui")
@@ -25,6 +29,11 @@ public final class TimeWalk {
     public static CommonProxy proxy;
 
     private static volatile TemporalServer state;
+
+    public TimeWalk() {
+        // Forge loads the annotated config immediately after constructing the mod.
+        TimeWalkConfig.migrateLegacy(new File(Loader.instance().getConfigDir(), ID + ".cfg"));
+    }
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {

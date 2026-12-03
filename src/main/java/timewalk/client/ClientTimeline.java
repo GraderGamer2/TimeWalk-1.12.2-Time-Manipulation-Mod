@@ -2,24 +2,26 @@ package timewalk.client;
 
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
+import timewalk.engine.PlayerClock;
 import timewalk.engine.SimulationClock;
 import timewalk.engine.TemporalMode;
 import timewalk.net.TemporalNetwork;
 
-import java.util.UUID;
 import java.util.Map;
+import java.util.UUID;
 import java.util.WeakHashMap;
 
 /** Client-side temporal phase. This class can be loaded without Minecraft client classes. */
 public final class ClientTimeline {
     private static final SimulationClock CLOCK = new SimulationClock();
+    private static final long TICK_NANOS = 50_000_000L;
     private static final Map<Entity, Long> POSE_TIMES = new WeakHashMap<>();
     private static TemporalMode mode = TemporalMode.NORMAL;
     private static UUID owner;
     private static boolean immune;
     private static int speed = 100;
-    private static int playbackSpeed = 100;
-    private static boolean worldStep = true;
+    private static int worldSteps = 1;
+    private static boolean extraWorldStep;
     private static int elapsed;
     private static int interval = 1;
 
@@ -30,8 +32,7 @@ public final class ClientTimeline {
         owner = status.owner;
         immune = status.immune;
         speed = status.speed;
-        playbackSpeed = status.playbackSpeed;
-        worldStep = mode == TemporalMode.NORMAL;
+        worldSteps = mode == TemporalMode.NORMAL || mode == TemporalMode.ACCELERATED ? 1 : 0;
         CLOCK.reset();
         POSE_TIMES.clear();
         elapsed = 0;
@@ -43,12 +44,15 @@ public final class ClientTimeline {
     }
 
     public static void tick() {
-        worldStep = switch (mode) {
-            case NORMAL -> true;
-            case SLOWED -> CLOCK.advance(speed);
-            case STOPPED, REWINDING -> false;
+        worldSteps = switch (mode) {
+            case NORMAL -> 1;
+            case SLOWED, ACCELERATED -> CLOCK.advance(speed);
+            case STOPPED, REWINDING -> 0;
         };
-        if (worldStep) {
+        if (mode != TemporalMode.SLOWED) {
+            return;
+        }
+        if (worldStep()) {
             elapsed = 0;
             interval = ticksAtCurrentRate();
         } else {
@@ -61,11 +65,31 @@ public final class ClientTimeline {
     }
 
     public static boolean worldStep() {
-        return worldStep;
+        return worldSteps > 0;
+    }
+
+    public static boolean needsExtraWorldStep() {
+        return worldSteps > 1;
+    }
+
+    public static boolean isExtraWorldStep() {
+        return extraWorldStep;
+    }
+
+    public static void runExtraWorldStep(Runnable simulation) {
+        extraWorldStep = true;
+        try {
+            simulation.run();
+        } finally {
+            extraWorldStep = false;
+        }
     }
 
     public static boolean canSimulate(Entity entity) {
-        return worldStep || exempt(entity);
+        if (extraWorldStep && PlayerClock.includes(entity)) {
+            return false;
+        }
+        return worldStep() || exempt(entity);
     }
 
     public static boolean exempt(Entity entity) {
@@ -111,15 +135,14 @@ public final class ClientTimeline {
         if (time == null) {
             return 1.0F;
         }
-        long duration = mode == TemporalMode.REWINDING ? 5_000_000_000L / playbackSpeed : 50_000_000L;
-        return Math.min(1.0F, (System.nanoTime() - time) / (float) duration);
+        return Math.min(1.0F, (System.nanoTime() - time) / (float) TICK_NANOS);
     }
 
     public static float partialTick(float partial) {
         return switch (mode) {
             case STOPPED -> 1.0F;
             case SLOWED -> Math.min(1.0F, (elapsed + partial) / interval);
-            case REWINDING, NORMAL -> partial;
+            case REWINDING, NORMAL, ACCELERATED -> partial;
         };
     }
 }

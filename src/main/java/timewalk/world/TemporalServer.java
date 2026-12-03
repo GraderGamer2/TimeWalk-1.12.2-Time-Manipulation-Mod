@@ -10,7 +10,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
+import net.minecraftforge.fml.common.FMLCommonHandler;
 import timewalk.config.TimeWalkConfig;
+import timewalk.engine.PlayerClock;
 import timewalk.engine.SimulationClock;
 import timewalk.engine.TemporalAction;
 import timewalk.engine.TemporalMode;
@@ -30,14 +32,14 @@ public final class TemporalServer {
 
     private final MinecraftServer server;
     private final SimulationClock clock = new SimulationClock();
-    private final SimulationClock playbackClock = new SimulationClock();
     private final RewindEngine rewind;
     private final Map<WorldServer, ArrayDeque<DeferredUpdate>> deferred = new IdentityHashMap<>();
     private final Map<Entity, Integer> projectiles = new IdentityHashMap<>();
 
     private TemporalMode mode = TemporalMode.NORMAL;
     private EntityPlayerMP owner;
-    private boolean worldStep = true;
+    private int worldSteps = 1;
+    private boolean extraWorldStep;
     private long realTick;
     private long activeSince;
     private long rewindLease;
@@ -62,7 +64,26 @@ public final class TemporalServer {
     }
 
     public boolean worldStep() {
-        return worldStep;
+        return worldSteps > 0;
+    }
+
+    public boolean isExtraWorldStep() {
+        return extraWorldStep;
+    }
+
+    public void runExtraWorldStep(WorldServer world, FMLCommonHandler handler) {
+        if (worldSteps < 2 || extraWorldStep || DimensionManager.getWorld(world.provider.getDimension()) != world) {
+            return;
+        }
+        extraWorldStep = true;
+        try {
+            handler.onPreWorldTick(world);
+            world.tick();
+            world.updateEntities();
+            handler.onPostWorldTick(world);
+        } finally {
+            extraWorldStep = false;
+        }
     }
 
     public boolean exempt(Entity entity) {
@@ -73,14 +94,17 @@ public final class TemporalServer {
             case STOPPED -> true;
             case SLOWED -> TimeWalkConfig.slow.temporalImmunity;
             case REWINDING -> TimeWalkConfig.rewind.temporalImmunity;
-            case NORMAL -> false;
+            case NORMAL, ACCELERATED -> false;
         };
         return ownerExempt && (entity == owner || (mode != TemporalMode.REWINDING
             && entity.isBeingRidden() && owner.getLowestRidingEntity() == entity));
     }
 
     public boolean canSimulate(Entity entity) {
-        return worldStep || exempt(entity) || projectiles.containsKey(entity);
+        if (extraWorldStep && PlayerClock.includes(entity)) {
+            return false;
+        }
+        return worldStep() || exempt(entity) || projectiles.containsKey(entity);
     }
 
     public boolean blocksInteraction(EntityPlayerMP player) {
@@ -101,14 +125,13 @@ public final class TemporalServer {
             resume();
         }
 
-        worldStep = switch (mode) {
-            case NORMAL -> true;
-            case SLOWED -> clock.advance(TimeWalkConfig.slow.worldSpeedPercent);
-            case STOPPED, REWINDING -> false;
+        worldSteps = switch (mode) {
+            case NORMAL -> 1;
+            case SLOWED, ACCELERATED -> clock.advance(worldPercent());
+            case STOPPED, REWINDING -> 0;
         };
 
-        if (mode == TemporalMode.REWINDING && playbackClock.advance(TimeWalkConfig.rewind.playbackSpeedPercent)
-            && !rewind.step(owner, TimeWalkConfig.rewind.temporalImmunity)) {
+        if (mode == TemporalMode.REWINDING && !rewind.step(owner, TimeWalkConfig.rewind.temporalImmunity)) {
             EntityPlayerMP previousOwner = owner;
             String reason = rewind.reason();
             resume();
@@ -159,6 +182,7 @@ public final class TemporalServer {
         switch (action) {
             case TOGGLE_STOP -> toggle(player, TemporalMode.STOPPED);
             case TOGGLE_SLOW -> toggle(player, TemporalMode.SLOWED);
+            case TOGGLE_FAST -> toggle(player, TemporalMode.ACCELERATED);
             case HOLD_REWIND -> {
                 if (mode != TemporalMode.REWINDING) {
                     if (!rewind.begin(player)) {
@@ -188,13 +212,18 @@ public final class TemporalServer {
         }
         owner = player;
         mode = target;
-        worldStep = false;
+        worldSteps = target == TemporalMode.ACCELERATED ? 1 : 0;
         activeSince = realTick;
         clock.reset();
-        playbackClock.reset();
         projectiles.clear();
         syncAll();
-        show(player, "timewalk.mode." + target.name().toLowerCase(java.util.Locale.ROOT));
+        switch (target) {
+            case SLOWED -> show(player, "timewalk.mode.slowed", TimeWalkConfig.slow.multiplier.toString());
+            case ACCELERATED -> show(player, "timewalk.mode.accelerated", TimeWalkConfig.fast.multiplier.toString());
+            case STOPPED -> show(player, "timewalk.mode.stopped");
+            case REWINDING -> show(player, "timewalk.mode.rewinding");
+            default -> throw new IllegalArgumentException(target.name());
+        }
     }
 
     public void resume() {
@@ -207,7 +236,7 @@ public final class TemporalServer {
         EntityPlayerMP previousOwner = owner;
         mode = TemporalMode.NORMAL;
         owner = null;
-        worldStep = true;
+        worldSteps = 1;
         projectiles.clear();
         syncAll();
         show(previousOwner, "timewalk.mode.normal");
@@ -225,8 +254,15 @@ public final class TemporalServer {
         }
         UUID ownerId = owner == null ? null : owner.getUniqueID();
         boolean immune = owner != null && exempt(owner);
-        TemporalNetwork.CHANNEL.sendTo(new TemporalNetwork.Status(mode, ownerId, immune,
-            TimeWalkConfig.slow.worldSpeedPercent, TimeWalkConfig.rewind.playbackSpeedPercent), player);
+        TemporalNetwork.CHANNEL.sendTo(new TemporalNetwork.Status(mode, ownerId, immune, worldPercent()), player);
+    }
+
+    private int worldPercent() {
+        return switch (mode) {
+            case SLOWED -> TimeWalkConfig.slow.multiplier.percent();
+            case ACCELERATED -> TimeWalkConfig.fast.multiplier.percent();
+            default -> 100;
+        };
     }
 
     public void playerLeft(EntityPlayerMP player) {
@@ -245,7 +281,7 @@ public final class TemporalServer {
     }
 
     public boolean defer(WorldServer world, DeferredUpdate update) {
-        if (worldStep || applyingDeferred || mode == TemporalMode.REWINDING) {
+        if (worldStep() || applyingDeferred || mode == TemporalMode.REWINDING) {
             return false;
         }
         if (deferredCount == QUEUE_LIMIT) {
@@ -326,9 +362,9 @@ public final class TemporalServer {
         rewind.close();
     }
 
-    public static void show(EntityPlayerMP player, String key) {
+    public static void show(EntityPlayerMP player, String key, Object... arguments) {
         if (player != null && player.connection != null && !player.hasDisconnected()) {
-            player.sendStatusMessage(new TextComponentTranslation(key), true);
+            player.sendStatusMessage(new TextComponentTranslation(key, arguments), true);
         }
     }
 }
