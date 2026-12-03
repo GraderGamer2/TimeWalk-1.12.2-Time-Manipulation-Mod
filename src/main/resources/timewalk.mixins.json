@@ -1,0 +1,27 @@
+{
+  "required": true,
+  "minVersion": "0.8.7",
+  "compatibilityLevel": "JAVA_25",
+  "package": "timewalk.mixin",
+  "refmap": "timewalk.refmap.json",
+  "mixins": [
+    "ChunkMixin",
+    "MinecraftServerMixin",
+    "NbtLongArrayAccess",
+    "EntityPlayerMPMixin",
+    "NetHandlerPlayServerMixin",
+    "WorldAccess",
+    "WorldMixin",
+    "WorldServerAccess",
+    "WorldServerMixin"
+  ],
+  "client": [
+    "MinecraftMixin",
+    "ParticleManagerMixin",
+    "RenderManagerMixin",
+    "WorldClientMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

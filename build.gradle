@@ -1,0 +1,75 @@
+plugins {
+    id 'java'
+    id 'com.cleanroommc.cleanroomgradle'
+}
+
+group = 'timewalk'
+version = mod_version
+
+base {
+    archivesName = 'timewalk'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation cleanroom.userdev(cleanroom_version)
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+}
+
+processResources {
+    inputs.property('version', project.version)
+    filesMatching(['mcmod.info', 'version.properties']) {
+        expand(version: project.version)
+    }
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+
+tasks.withType(JavaExec).configureEach {
+    systemProperty 'foundation.loadsall', 'true'
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+jar {
+    manifest.attributes('MixinConfigs': 'timewalk.mixins.json')
+    from('LICENSE') {
+        rename { 'LICENSE-TimeWalk' }
+    }
+}
+
+tasks.named('reobfJar') {
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+}
+
+cleanroom {
+    runs {
+        client {
+            configure {
+                args '--mixin', 'timewalk.mixins.json'
+                systemProperty 'mixin.env.disableRefMap', 'true'
+            }
+        }
+        server {
+            configure {
+                args '--mixin', 'timewalk.mixins.json'
+                systemProperty 'mixin.env.disableRefMap', 'true'
+            }
+        }
+    }
+}

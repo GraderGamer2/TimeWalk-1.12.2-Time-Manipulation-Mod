@@ -1,0 +1,364 @@
+package timewalk.rewind;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import net.minecraft.block.BlockEventData;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityList;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.inventory.ContainerChest;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTBase;
+import net.minecraft.nbt.NBTTagByteArray;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagIntArray;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.nbt.NBTTagLongArray;
+import net.minecraft.nbt.NBTTagString;
+import net.minecraft.network.play.server.SPacketChangeGameState;
+import net.minecraft.network.play.server.SPacketHeldItemChange;
+import net.minecraft.network.play.server.SPacketPlayerPosLook;
+import net.minecraft.network.play.server.SPacketSetExperience;
+import net.minecraft.potion.PotionEffect;
+import net.minecraft.network.play.server.SPacketTimeUpdate;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.NextTickListEntry;
+import net.minecraft.world.WorldServer;
+import net.minecraft.world.storage.WorldInfo;
+import timewalk.mixin.NbtLongArrayAccess;
+import timewalk.mixin.WorldAccess;
+import timewalk.mixin.WorldServerAccess;
+import timewalk.world.DeferredUpdate;
+import timewalk.world.TemporalServer;
+
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+final class RewindState {
+    static final int MAX_ENTITIES = 2048;
+    private static final int MAX_TILES = 4096;
+    private static final int MAX_SCHEDULED = 16_384;
+
+    private RewindState() {}
+
+    record StateTag(NBTTagCompound data, long weight) {
+        StateTag(NBTTagCompound data) {
+            this(data, weightOf(data, 0));
+        }
+    }
+
+    record Checkpoint(Map<WorldServer, WorldSnapshot> worlds, EntityPlayerMP player, StateTag playerTag) {
+        static Checkpoint capture(TemporalServer state, List<WorldServer> worlds, EntityPlayerMP player, Budget budget) {
+            Map<WorldServer, WorldSnapshot> snapshots = new LinkedHashMap<>();
+            for (WorldServer world : worlds) {
+                snapshots.put(world, WorldSnapshot.capture(state, world, budget));
+            }
+            StateTag playerTag = PlayerSnapshot.capture(player);
+            budget.retain(playerTag.weight());
+            return new Checkpoint(snapshots, player, playerTag);
+        }
+    }
+
+    record WorldSnapshot(Clock clock, Map<UUID, StateTag> entities, Long2ObjectOpenHashMap<StateTag> tiles,
+                         List<NextTickListEntry> scheduled, List<BlockEventData> blockEvents,
+                         List<DeferredUpdate> deferred) {
+        static WorldSnapshot capture(TemporalServer state, WorldServer world, Budget budget) {
+            if (!((WorldAccess) world).getWeatherEffects().isEmpty()) {
+                throw new Boundary("timewalk.history.unsupported");
+            }
+            if (world.loadedEntityList.size() > MAX_ENTITIES || world.loadedTileEntityList.size() > MAX_TILES) {
+                throw new Boundary("timewalk.history.budget");
+            }
+            Map<UUID, StateTag> entities = new LinkedHashMap<>();
+            for (Entity entity : world.loadedEntityList) {
+                if (entity instanceof EntityPlayerMP || entity.isDead) {
+                    continue;
+                }
+                if (entity.isRiding() || entity.isBeingRidden()) {
+                    throw new Boundary("timewalk.history.mount");
+                }
+                ResourceLocation id = EntityList.getKey(entity);
+                if (id == null || !"minecraft".equals(id.getNamespace())) {
+                    throw new Boundary("timewalk.history.unsupported");
+                }
+                NBTTagCompound nbt = entity.writeToNBT(new NBTTagCompound());
+                nbt.setString("id", id.toString());
+                nbt.setInteger("TimeWalkTicks", entity.ticksExisted);
+                StateTag tag = new StateTag(nbt);
+                budget.retain(tag.weight());
+                entities.put(entity.getUniqueID(), tag);
+            }
+            Long2ObjectOpenHashMap<StateTag> tiles = new Long2ObjectOpenHashMap<>();
+            for (TileEntity tile : world.loadedTileEntityList) {
+                if (tile.isInvalid() || !world.isBlockLoaded(tile.getPos())) {
+                    continue;
+                }
+                StateTag tag = new StateTag(tile.writeToNBT(new NBTTagCompound()));
+                if (!tag.data().getString("id").startsWith("minecraft:")) {
+                    throw new Boundary("timewalk.history.unsupported");
+                }
+                budget.retain(tag.weight());
+                tiles.put(tile.getPos().toLong(), tag);
+            }
+            var scheduled = ((WorldServerAccess) world).getPendingTickListEntriesTreeSet();
+            List<BlockEventData> blockEvents = BlockEvents.copy(world);
+            List<DeferredUpdate> deferred = state.deferred(world);
+            if (scheduled.size() > MAX_SCHEDULED || blockEvents.size() > MAX_SCHEDULED) {
+                throw new Boundary("timewalk.history.budget");
+            }
+            if (deferred.stream().anyMatch(DeferredUpdate.Attack.class::isInstance)) {
+                throw new Boundary("timewalk.history.unsupported");
+            }
+            budget.retain(128 + 64L * (scheduled.size() + blockEvents.size() + deferred.size()));
+            return new WorldSnapshot(Clock.capture(world), entities, tiles, List.copyOf(scheduled), blockEvents, deferred);
+        }
+    }
+
+    static final class PlayerSnapshot {
+        private PlayerSnapshot() {}
+
+        static StateTag capture(EntityPlayerMP player) {
+            if (!player.isEntityAlive() || player.isRiding() || player.isBeingRidden() || player.isPlayerSleeping()) {
+                throw new Boundary("timewalk.history.mount");
+            }
+            // A chest's durable inventory is recorded with its tile. Workbench output and arbitrary
+            // open containers can carry transient slots whose owners are not part of that snapshot.
+            if ((player.openContainer != player.inventoryContainer && !(player.openContainer instanceof ContainerChest))
+                || hasCraftingInputs(player)) {
+                throw new Boundary("timewalk.history.container");
+            }
+            NBTTagCompound tag = new NBTTagCompound();
+            tag.setTag("inventory", player.inventory.writeToNBT(new NBTTagList()));
+            tag.setTag("ender", player.getInventoryEnderChest().saveInventoryToNBT());
+            tag.setTag("cursor", player.inventory.getItemStack().writeToNBT(new NBTTagCompound()));
+            tag.setTag("effects", potionEffects(player));
+            tag.setInteger("slot", player.inventory.currentItem);
+            tag.setFloat("health", player.getHealth());
+            tag.setFloat("absorption", player.getAbsorptionAmount());
+            tag.setInteger("air", player.getAir());
+            tag.setFloat("xp", player.experience);
+            tag.setInteger("xpLevel", player.experienceLevel);
+            tag.setInteger("xpTotal", player.experienceTotal);
+            player.getFoodStats().writeNBT(tag);
+            tag.setDouble("x", player.posX);
+            tag.setDouble("y", player.posY);
+            tag.setDouble("z", player.posZ);
+            tag.setDouble("mx", player.motionX);
+            tag.setDouble("my", player.motionY);
+            tag.setDouble("mz", player.motionZ);
+            tag.setFloat("fall", player.fallDistance);
+            tag.setBoolean("ground", player.onGround);
+            return new StateTag(tag);
+        }
+
+        static boolean hasCraftingInputs(EntityPlayerMP player) {
+            var grid = ((net.minecraft.inventory.ContainerPlayer) player.inventoryContainer).craftMatrix;
+            for (int i = 0; i < grid.getSizeInventory(); i++) {
+                if (!grid.getStackInSlot(i).isEmpty()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static void apply(EntityPlayerMP player, StateTag snapshot, boolean immune, Destination destination) {
+            var tag = snapshot.data();
+            player.inventory.readFromNBT(tag.getTagList("inventory", 10));
+            player.getInventoryEnderChest().loadInventoryFromNBT(tag.getTagList("ender", 10));
+            player.inventory.setItemStack(new ItemStack(tag.getCompoundTag("cursor")));
+            int slot = tag.getInteger("slot");
+            if (player.inventory.currentItem != slot) {
+                player.inventory.currentItem = slot;
+                player.connection.sendPacket(new SPacketHeldItemChange(slot));
+            }
+            NBTTagList effects = tag.getTagList("effects", 10);
+            if (!effects.equals(potionEffects(player))) {
+                player.clearActivePotions();
+                for (int index = 0; index < effects.tagCount(); index++) {
+                    PotionEffect effect = PotionEffect.readCustomPotionEffectFromNBT(effects.getCompoundTagAt(index));
+                    if (effect != null) {
+                        player.addPotionEffect(effect);
+                    }
+                }
+            }
+            player.setHealth(tag.getFloat("health"));
+            player.setAbsorptionAmount(tag.getFloat("absorption"));
+            player.setAir(tag.getInteger("air"));
+            player.getFoodStats().readNBT(tag);
+            player.experience = tag.getFloat("xp");
+            player.experienceLevel = tag.getInteger("xpLevel");
+            player.experienceTotal = tag.getInteger("xpTotal");
+            if (!immune) {
+                player.motionX = tag.getDouble("mx");
+                player.motionY = tag.getDouble("my");
+                player.motionZ = tag.getDouble("mz");
+                player.fallDistance = tag.getFloat("fall");
+                player.onGround = tag.getBoolean("ground");
+            }
+            if (destination.x() != player.posX || destination.y() != player.posY || destination.z() != player.posZ) {
+                player.connection.setPlayerLocation(destination.x(), destination.y(), destination.z(), 0, 0,
+                    EnumSet.of(SPacketPlayerPosLook.EnumFlags.Y_ROT, SPacketPlayerPosLook.EnumFlags.X_ROT));
+                if (immune) {
+                    player.fallDistance = 0;
+                }
+            }
+            player.sendContainerToPlayer(player.inventoryContainer);
+            player.connection.sendPacket(new SPacketSetExperience(player.experience, player.experienceTotal, player.experienceLevel));
+        }
+
+        private static NBTTagList potionEffects(EntityPlayerMP player) {
+            NBTTagList effects = new NBTTagList();
+            for (PotionEffect effect : player.getActivePotionEffects()) {
+                effects.appendTag(effect.writeCustomPotionEffectToNBT(new NBTTagCompound()));
+            }
+            return effects;
+        }
+    }
+
+    record Destination(double x, double y, double z) {
+        BlockPos block() {
+            return new BlockPos(x, y, z);
+        }
+    }
+
+    record Clock(long total, long time, int clear, int rain, int thunder, boolean raining, boolean thundering,
+                 int lcg, float rainStrength, float oldRain, float thunderStrength, float oldThunder) {
+        static Clock capture(WorldServer world) {
+            WorldInfo info = world.getWorldInfo();
+            WorldAccess fields = (WorldAccess) world;
+            return new Clock(world.getTotalWorldTime(), world.getWorldTime(), info.getCleanWeatherTime(),
+                info.getRainTime(), info.getThunderTime(), info.isRaining(), info.isThundering(),
+                fields.getUpdateLCG(), fields.getRainingStrength(), fields.getPrevRainingStrength(),
+                fields.getThunderingStrength(), fields.getPrevThunderingStrength());
+        }
+
+        void apply(WorldServer world) {
+            WorldInfo info = world.getWorldInfo();
+            info.setWorldTotalTime(total);
+            world.setWorldTime(time);
+            info.setCleanWeatherTime(clear);
+            info.setRainTime(rain);
+            info.setThunderTime(thunder);
+            info.setRaining(raining);
+            info.setThundering(thundering);
+            WorldAccess fields = (WorldAccess) world;
+            fields.setUpdateLCG(lcg);
+            fields.setRainingStrength(rainStrength);
+            fields.setPrevRainingStrength(oldRain);
+            fields.setThunderingStrength(thunderStrength);
+            fields.setPrevThunderingStrength(oldThunder);
+            world.setSkylightSubtracted(world.calculateSkylightSubtracted(1.0F));
+            int dimension = world.provider.getDimension();
+            var players = world.getMinecraftServer().getPlayerList();
+            players.sendPacketToAllPlayersInDimension(new SPacketTimeUpdate(total, time,
+                world.getGameRules().getBoolean("doDaylightCycle")), dimension);
+            players.sendPacketToAllPlayersInDimension(new SPacketChangeGameState(7, rainStrength), dimension);
+            players.sendPacketToAllPlayersInDimension(new SPacketChangeGameState(8, thunderStrength), dimension);
+        }
+    }
+
+    record ScheduledDelta(List<NextTickListEntry> removed, List<NextTickListEntry> added) {
+        static ScheduledDelta between(List<NextTickListEntry> before, List<NextTickListEntry> after) {
+            if (before.size() == after.size()) {
+                int index = 0;
+                while (index < before.size() && before.get(index) == after.get(index)) {
+                    index++;
+                }
+                if (index == before.size()) {
+                    return new ScheduledDelta(List.of(), List.of());
+                }
+            }
+            return new ScheduledDelta(absentFrom(before, after), absentFrom(after, before));
+        }
+
+        private static List<NextTickListEntry> absentFrom(List<NextTickListEntry> source, List<NextTickListEntry> other) {
+            Map<NextTickListEntry, Boolean> present = new IdentityHashMap<>();
+            for (NextTickListEntry tick : other) {
+                present.put(tick, Boolean.TRUE);
+            }
+            List<NextTickListEntry> difference = new ArrayList<>();
+            for (NextTickListEntry tick : source) {
+                if (!present.containsKey(tick)) {
+                    difference.add(tick);
+                }
+            }
+            return difference;
+        }
+
+        void apply(WorldServer world, boolean reverse) {
+            var fields = (WorldServerAccess) world;
+            var ordered = fields.getPendingTickListEntriesTreeSet();
+            var indexed = fields.getPendingTickListEntriesHashSet();
+            for (var entry : reverse ? added : removed) {
+                ordered.remove(entry);
+                indexed.remove(entry);
+            }
+            for (var entry : reverse ? removed : added) {
+                ordered.add(entry);
+                indexed.add(entry);
+            }
+        }
+
+        long weight() {
+            return 128 + 96L * (removed.size() + added.size());
+        }
+    }
+
+    static final class Budget {
+        private final long limit;
+        private long used;
+
+        Budget(long limit) {
+            this.limit = limit;
+        }
+
+        void retain(long bytes) {
+            if (bytes > limit - used) {
+                throw new Boundary("timewalk.history.budget");
+            }
+            used += bytes;
+        }
+    }
+
+    static final class Boundary extends RuntimeException {
+        final String key;
+
+        Boundary(String key) {
+            super(null, null, false, false);
+            this.key = key;
+        }
+    }
+
+    private static long weightOf(NBTBase tag, int depth) {
+        if (depth >= 48) {
+            throw new Boundary("timewalk.history.budget");
+        }
+        if (tag instanceof NBTTagCompound compound) {
+            long count = 160;
+            for (String key : compound.getKeySet()) {
+                count += 144L + 2L * key.length() + weightOf(compound.getTag(key), depth + 1);
+            }
+            return count;
+        }
+        if (tag instanceof NBTTagList list) {
+            long count = 112;
+            for (int i = 0; i < list.tagCount(); i++) {
+                count += 16 + weightOf(list.get(i), depth + 1);
+            }
+            return count;
+        }
+        return 80 + switch (tag) {
+            case NBTTagByteArray array -> array.getByteArray().length;
+            case NBTTagIntArray array -> 4L * array.getIntArray().length;
+            case NBTTagLongArray array -> 8L * ((NbtLongArrayAccess) array).timewalk$getData().length;
+            case NBTTagString string -> 2L * string.getString().length();
+            default -> 0;
+        };
+    }
+}

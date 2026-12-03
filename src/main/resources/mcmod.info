@@ -1,0 +1,10 @@
+[
+  {
+    "modid": "timewalk",
+    "name": "TimeWalk",
+    "description": "Time manipulation for Minecraft 1.12.2.",
+    "version": "${version}",
+    "mcversion": "1.12.2",
+    "authorList": ["TimeWalk contributors"]
+  }
+]

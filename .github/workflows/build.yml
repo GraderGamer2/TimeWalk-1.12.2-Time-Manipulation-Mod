@@ -1,0 +1,36 @@
+name: Build TimeWalk
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: timewalk-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v5
+      - run: ./gradlew --no-daemon build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TimeWalk-Cleanroom
+          path: |
+            build/libs/timewalk-*.jar
+            !build/libs/*-dev.jar
+            !build/libs/*-mcp.jar
+            !build/libs/*-sources.jar
+          if-no-files-found: error

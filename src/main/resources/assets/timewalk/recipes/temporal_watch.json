@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" G ", "RCR", " G "],
+  "key": {
+    "G": { "item": "minecraft:gold_ingot" },
+    "R": { "item": "minecraft:redstone" },
+    "C": { "item": "minecraft:clock" }
+  },
+  "result": { "item": "timewalk:temporal_watch" }
+}
