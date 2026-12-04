@@ -4,6 +4,10 @@
 
 Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget and oversized frame rejection. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
 
+## Verified in 0.3.0-alpha
+
+A Cleanroom 0.7.17-alpha test world accepted the three watch gestures through actual mouse and modifier presses. A held right-click and held modifier clicks each sent one action. The watch selected and applied a new setting during Stop, Slow, and Speed Up while the HUD showed the active setting alongside pending changes. Rewind activated at 1× and a second activation resumed normal time. The unit tests cover the mode cycle and every step and wrap of both multiplier lists.
+
 ## Verified in 0.2.0-alpha
 
 A Cleanroom 0.7.17-alpha test world ran Stop, 0.1×, 0.7×, 0.9×, 1.1×, 1.7× and 2.0×. Over twenty server ticks, the measured world, dropped-item and Forge world-tick event counts were 0, 2, 14, 18, 22, 34 and 40 respectively. Player ticks stayed at twenty, including when mounted at 2.0×. Rewind restored a placed block at one recorded frame per tick, including when an older configuration had requested 0.25× rewind. The old 65% slow setting migrated to 0.7×. The built texture is byte-identical to the supplied PNG.
@@ -16,10 +20,11 @@ A disposable flat world on Cleanroom 0.7.17-alpha ran all three modes. The serve
 
 | Area | Check |
 | --- | --- |
-| Stop | Trigger with G and with the watch. Verify that mobs, item age, furnace progress, daylight and scheduled redstone stop. Walk, break and place blocks, open a chest and fire a projectile. Release and check queued updates apply once. |
+| Watch | Use Shift + right-click to cycle the four modes. Hold a right-click and verify it sends one activation. Use Ctrl + right-click during Stop, Slow and Speed Up. Verify the HUD shows both the selected and active settings, then apply the pending multiplier with an unmodified click. |
+| Stop | Activate Stop using the watch. Verify that mobs, item age, furnace progress, daylight and scheduled redstone stop. Walk, break and place blocks, open a chest and fire a projectile. Resume and check queued updates apply once. |
 | Slow | Verify 0.1×, 0.5× and 0.9× against the normal world clock. Toggle player immunity and check sprinting, jumping, camera and menus. Test beyond one render frame and across multiple worlds. |
-| Speed Up | Verify 1.1×, 1.7× and 2.0× against world time, entity age and Forge world-tick events. Check player and vehicle ticks stay regular. Toggle Speed Up with K and with `/timewalk fast`. |
-| Rewind | Move an item between a chest and a player. Release a projectile, place and break blocks, then hold J. Check that the server consumes one history frame per tick. Compare inventory totals, entity presence, block state and pending ticks to the earlier timeline. Rewind across death and spawning of non-player entities. |
+| Speed Up | Verify 1.1×, 1.7× and 2.0× against world time, entity age and Forge world-tick events. Check player and vehicle ticks stay regular. Toggle Speed Up with the watch and with `/timewalk fast`. |
+| Rewind | Move an item between a chest and a player. Release a projectile, place and break blocks, then activate Rewind. Check that the server consumes one history frame per tick. Compare inventory totals, entity presence, block state and pending ticks to the earlier timeline. Rewind across death and spawning of non-player entities. |
 | Boundaries | Move towards an unloaded chunk, cross dimensions, use an unsupported GUI or hit the capture budget. Verify that rewind stops rather than crossing incomplete history. Verify restored blocks cannot trap the player. |
 | Multiplayer | Try toggling from an unprivileged account, disconnect the activator during Stop and check operation on host and client. |
 | Mod packs | Test loaded factories, pipe networks, mobs and performance-mod combinations against the roadmap. Record exact versions before reporting support. |

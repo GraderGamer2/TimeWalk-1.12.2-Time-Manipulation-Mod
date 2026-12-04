@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0-alpha
+
+- Moved time controls onto the Temporal Watch. Shift + right-click cycles abilities, Ctrl + right-click cycles the selected speed, and an unmodified right-click activates the selection.
+- Added a hotbar readout for the selected ability and multiplier, plus the active setting when they differ.
+- Made the two selected multipliers independent and saved each player's choices with the world.
+- Made Rewind a watch toggle at 1×. It ends on a second activation or when recorded history runs out.
+
 ## 0.2.0-alpha
 
 - Replaced the temporary Temporal Watch texture with the supplied 32×32 pocket-watch artwork.

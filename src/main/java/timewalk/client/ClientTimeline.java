@@ -8,6 +8,7 @@ import timewalk.engine.TemporalMode;
 import timewalk.net.TemporalNetwork;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
@@ -28,6 +29,9 @@ public final class ClientTimeline {
     private ClientTimeline() {}
 
     public static void accept(TemporalNetwork.Status status) {
+        if (mode == status.mode && Objects.equals(owner, status.owner) && speed == status.speed && immune == status.immune) {
+            return;
+        }
         mode = status.mode;
         owner = status.owner;
         immune = status.immune;
@@ -37,10 +41,6 @@ public final class ClientTimeline {
         POSE_TIMES.clear();
         elapsed = 0;
         interval = ticksAtCurrentRate();
-    }
-
-    public static void clear() {
-        accept(new TemporalNetwork.Status());
     }
 
     public static void tick() {

@@ -4,23 +4,26 @@ TimeWalk is a Minecraft 1.12.2 mod for Cleanroom. It changes when the world simu
 
 ## Play
 
-Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.2.0-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
+Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.3.0-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
+
+Hold the Temporal Watch in your main hand, or in your offhand with your main hand empty.
 
 | Control | Behavior |
 | --- | --- |
-| G | Toggle Time Stop. The activating player always remains active. |
-| H | Toggle Time Slow. The default multiplier is 0.3×. |
-| K | Toggle Time Speed Up. The default multiplier is 1.5×. Players move at their usual rate. |
-| Hold J | Rewind at 1×, up to ten recorded seconds. Release to resume. |
-| Right-click Temporal Watch | Toggle Time Stop. |
-| Sneak and right-click Temporal Watch | Toggle Time Slow. |
+| Shift + right-click | Cycle Stop → Speed Up → Slow → Rewind. |
+| Ctrl + right-click | Cycle the selected Speed Up or Slow multiplier. |
+| Right-click | Activate the selected ability and multiplier. Click again with the same setting to return to normal time. |
 
-Rebind the keys in **Options → Controls → TimeWalk**. Open **Mods → TimeWalk → Config** to select the slow and fast world multipliers, set Slow and Rewind player immunity, and adjust Stop behavior.
+The indicator above the hotbar shows the selected ability and its multiplier. When an effect is running, the indicator also identifies the active setting. Selecting a different mode or multiplier while time is affected prepares the next right-click.
+
+The watch starts on Stop and remembers the last mode and both multiplier choices for each player. Open **Mods → TimeWalk → Config** to set defaults, change Slow and Rewind player immunity, or adjust Stop behavior.
 
 | Mode | Multiplier choices |
 | --- | --- |
-| Time Slow | 0.9×, 0.8×, 0.7×, 0.6×, 0.5×, 0.4×, 0.3×, 0.2×, 0.1× |
+| Time Stop | Freezes the world while the activating player stays active. |
 | Time Speed Up | 1.1×, 1.2×, 1.3×, 1.4×, 1.5×, 1.6×, 1.7×, 1.8×, 1.9×, 2.0× |
+| Time Slow | 0.9×, 0.8×, 0.7×, 0.6×, 0.5×, 0.4×, 0.3×, 0.2×, 0.1× |
+| Time Rewind | Plays history backward at 1× and ends when the available history runs out. |
 
 Craft the Temporal Watch with a vanilla clock, two gold ingots and two redstone dust. The model uses the 32×32 pocket-watch sprite in `src/main/resources/assets/timewalk/textures/items/temporal_watch.png`.
 

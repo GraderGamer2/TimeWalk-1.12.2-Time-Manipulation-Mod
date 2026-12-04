@@ -57,14 +57,14 @@ public final class TimeWalkConfig {
 
     public static final class Slow {
         @Config.LangKey("timewalk.config.multiplier")
-        @Config.Comment("World simulation multiplier while Time Slow is active.")
+        @Config.Comment("Default world simulation multiplier for Time Slow.")
         public SlowMultiplier multiplier = SlowMultiplier.X0_3;
         public boolean temporalImmunity = true;
     }
 
     public static final class Fast {
         @Config.LangKey("timewalk.config.multiplier")
-        @Config.Comment("World simulation multiplier while Time Speed Up is active.")
+        @Config.Comment("Default world simulation multiplier for Time Speed Up.")
         public FastMultiplier multiplier = FastMultiplier.X1_5;
     }
 
@@ -130,7 +130,7 @@ public final class TimeWalkConfig {
         }
     }
 
-    private static String formatMultiplier(int percent) {
+    public static String formatMultiplier(int percent) {
         return (percent / 100) + "." + (percent % 100 / 10) + "×";
     }
 }

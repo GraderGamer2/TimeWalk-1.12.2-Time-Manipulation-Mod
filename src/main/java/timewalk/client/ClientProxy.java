@@ -1,46 +1,37 @@
 package timewalk.client;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.client.gui.Gui;
+import net.minecraft.client.resources.I18n;
 import net.minecraft.entity.Entity;
 import net.minecraftforge.client.event.ModelRegistryEvent;
+import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.model.ModelLoader;
-import net.minecraftforge.client.settings.KeyConflictContext;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.config.Config;
 import net.minecraftforge.common.config.ConfigManager;
 import net.minecraftforge.fml.client.event.ConfigChangedEvent;
-import net.minecraftforge.fml.client.registry.ClientRegistry;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import net.minecraftforge.fml.common.network.FMLNetworkEvent;
-import org.lwjgl.input.Keyboard;
 import timewalk.CommonProxy;
 import timewalk.TimeWalk;
-import timewalk.engine.TemporalAction;
+import timewalk.config.TimeWalkConfig;
+import timewalk.engine.TemporalMode;
 import timewalk.item.TemporalWatch;
 import timewalk.net.TemporalNetwork;
 
 public final class ClientProxy extends CommonProxy {
-    private static final String CATEGORY = "key.categories.timewalk";
-    private final KeyBinding stopKey = new KeyBinding("key.timewalk.stop", KeyConflictContext.IN_GAME, Keyboard.KEY_G, CATEGORY);
-    private final KeyBinding slowKey = new KeyBinding("key.timewalk.slow", KeyConflictContext.IN_GAME, Keyboard.KEY_H, CATEGORY);
-    private final KeyBinding rewindKey = new KeyBinding("key.timewalk.rewind", KeyConflictContext.IN_GAME, Keyboard.KEY_J, CATEGORY);
-    private final KeyBinding fastKey = new KeyBinding("key.timewalk.fast", KeyConflictContext.IN_GAME, Keyboard.KEY_K, CATEGORY);
-    private boolean held;
-    private int refresh;
+    private TemporalNetwork.Status status = new TemporalNetwork.Status();
 
     @Override
     public void preInit() {
-        ClientRegistry.registerKeyBinding(stopKey);
-        ClientRegistry.registerKeyBinding(slowKey);
-        ClientRegistry.registerKeyBinding(rewindKey);
-        ClientRegistry.registerKeyBinding(fastKey);
         MinecraftForge.EVENT_BUS.register(this);
     }
 
     @Override
     public void onStatus(TemporalNetwork.Status status) {
+        this.status = status;
         ClientTimeline.accept(status);
     }
 
@@ -75,11 +66,7 @@ public final class ClientProxy extends CommonProxy {
 
     @SubscribeEvent
     public void disconnected(FMLNetworkEvent.ClientDisconnectionFromServerEvent event) {
-        Minecraft.getMinecraft().addScheduledTask(() -> {
-            ClientTimeline.clear();
-            held = false;
-            refresh = 0;
-        });
+        Minecraft.getMinecraft().addScheduledTask(() -> onStatus(new TemporalNetwork.Status()));
     }
 
     @SubscribeEvent
@@ -102,41 +89,50 @@ public final class ClientProxy extends CommonProxy {
     @SubscribeEvent
     public void tick(TickEvent.ClientTickEvent event) {
         Minecraft game = Minecraft.getMinecraft();
-        if (event.phase == TickEvent.Phase.START) {
-            if (game.world != null && !game.isGamePaused()) {
-                ClientTimeline.tick();
-            }
-            return;
+        if (event.phase == TickEvent.Phase.START && game.world != null && !game.isGamePaused()) {
+            ClientTimeline.tick();
         }
-        if (game.world == null || game.player == null || game.getConnection() == null) {
-            held = false;
-            return;
-        }
-        if (game.currentScreen == null) {
-            while (stopKey.isPressed()) {
-                send(TemporalAction.TOGGLE_STOP);
-            }
-            while (slowKey.isPressed()) {
-                send(TemporalAction.TOGGLE_SLOW);
-            }
-            while (fastKey.isPressed()) {
-                send(TemporalAction.TOGGLE_FAST);
-            }
-        }
-        boolean pressed = game.currentScreen == null && rewindKey.isKeyDown();
-        if (pressed && !held) {
-            send(TemporalAction.HOLD_REWIND);
-            refresh = 0;
-        } else if (pressed && ClientTimeline.rewinding() && ++refresh >= 10) {
-            send(TemporalAction.HOLD_REWIND);
-            refresh = 0;
-        } else if (!pressed && held) {
-            send(TemporalAction.RELEASE_REWIND);
-        }
-        held = pressed;
     }
 
-    private void send(TemporalAction action) {
-        TemporalNetwork.CHANNEL.sendToServer(new TemporalNetwork.Control(action));
+    @SubscribeEvent
+    public void renderWatch(RenderGameOverlayEvent.Post event) {
+        if (event.getType() != RenderGameOverlayEvent.ElementType.HOTBAR) {
+            return;
+        }
+        Minecraft game = Minecraft.getMinecraft();
+        if (game.player == null || game.gameSettings.hideGUI || game.player.isSpectator()) {
+            return;
+        }
+        boolean holdingWatch = TemporalWatch.isReadyToUse(game.player);
+        if (!holdingWatch && status.mode == TemporalMode.NORMAL) {
+            return;
+        }
+        String label = watchLabel(holdingWatch);
+        int width = game.fontRenderer.getStringWidth(label);
+        int x = (event.getResolution().getScaledWidth() - width) / 2;
+        int y = event.getResolution().getScaledHeight() - 84;
+        Gui.drawRect(x - 4, y - 2, x + width + 4, y + game.fontRenderer.FONT_HEIGHT + 2, 0x88000000);
+        game.fontRenderer.drawStringWithShadow(label, x, y, 0xFFFFFF);
+    }
+
+    private String watchLabel(boolean holdingWatch) {
+        if (status.mode == TemporalMode.NORMAL) {
+            return I18n.format("timewalk.hud.ready", modeLabel(status.selectedMode, status.selectedSpeed));
+        }
+        String active = modeLabel(status.mode, status.speed);
+        if (holdingWatch && (status.mode != status.selectedMode || status.speed != status.selectedSpeed)) {
+            return I18n.format("timewalk.hud.pending", modeLabel(status.selectedMode, status.selectedSpeed), active);
+        }
+        return I18n.format("timewalk.hud.active", active);
+    }
+
+    private static String modeLabel(TemporalMode mode, int speed) {
+        return switch (mode) {
+            case SLOWED -> I18n.format("timewalk.mode.slowed", TimeWalkConfig.formatMultiplier(speed));
+            case ACCELERATED -> I18n.format("timewalk.mode.accelerated", TimeWalkConfig.formatMultiplier(speed));
+            case STOPPED -> I18n.format("timewalk.mode.stopped");
+            case REWINDING -> I18n.format("timewalk.mode.rewinding");
+            case NORMAL -> I18n.format("timewalk.mode.normal");
+        };
     }
 }

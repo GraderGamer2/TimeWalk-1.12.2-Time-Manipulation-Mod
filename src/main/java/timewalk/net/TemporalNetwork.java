@@ -12,8 +12,8 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;
 import net.minecraftforge.fml.relauncher.Side;
 import timewalk.TimeWalk;
-import timewalk.engine.TemporalAction;
 import timewalk.engine.TemporalMode;
+import timewalk.item.WatchAction;
 import timewalk.world.TemporalServer;
 
 import java.util.ArrayList;
@@ -22,7 +22,7 @@ import java.util.UUID;
 
 public final class TemporalNetwork {
     public static final SimpleNetworkWrapper CHANNEL = NetworkRegistry.INSTANCE.newSimpleChannel(TimeWalk.ID);
-    private static final TemporalAction[] ACTIONS = TemporalAction.values();
+    private static final WatchAction[] WATCH_ACTIONS = WatchAction.values();
     private static final TemporalMode[] MODES = TemporalMode.values();
     private static final int POSE_BYTES = 36;
     private static final int POSE_LIMIT = 2048;
@@ -30,17 +30,17 @@ public final class TemporalNetwork {
     private TemporalNetwork() {}
 
     public static void register() {
-        CHANNEL.registerMessage(ControlHandler.class, Control.class, 0, Side.SERVER);
+        CHANNEL.registerMessage(ControlHandler.class, Control.class, 3, Side.SERVER);
         CHANNEL.registerMessage(StatusHandler.class, Status.class, 1, Side.CLIENT);
         CHANNEL.registerMessage(MotionHandler.class, Motion.class, 2, Side.CLIENT);
     }
 
     public static final class Control implements IMessage {
-        private TemporalAction action;
+        private WatchAction action;
 
         public Control() {}
 
-        public Control(TemporalAction action) {
+        public Control(WatchAction action) {
             this.action = action;
         }
 
@@ -48,8 +48,8 @@ public final class TemporalNetwork {
         public void fromBytes(ByteBuf buf) {
             if (buf.readableBytes() == 1) {
                 int value = buf.readUnsignedByte();
-                if (value < ACTIONS.length) {
-                    action = ACTIONS[value];
+                if (value < WATCH_ACTIONS.length) {
+                    action = WATCH_ACTIONS[value];
                 }
             }
         }
@@ -71,7 +71,7 @@ public final class TemporalNetwork {
             world.addScheduledTask(() -> {
                 TemporalServer state = TimeWalk.state(world.getMinecraftServer());
                 if (state != null && state.server().getPlayerList().getPlayerByUUID(player.getUniqueID()) == player) {
-                    state.request(player, message.action);
+                    state.useWatch(player, message.action);
                 }
             });
             return null;
@@ -83,14 +83,18 @@ public final class TemporalNetwork {
         public UUID owner;
         public boolean immune;
         public int speed = 100;
+        public TemporalMode selectedMode = TemporalMode.STOPPED;
+        public int selectedSpeed = 100;
 
         public Status() {}
 
-        public Status(TemporalMode mode, UUID owner, boolean immune, int speed) {
+        public Status(TemporalMode mode, UUID owner, boolean immune, int speed, TemporalMode selectedMode, int selectedSpeed) {
             this.mode = mode;
             this.owner = owner;
             this.immune = immune;
             this.speed = speed;
+            this.selectedMode = selectedMode;
+            this.selectedSpeed = selectedSpeed;
         }
 
         @Override
@@ -103,6 +107,11 @@ public final class TemporalNetwork {
             immune = buf.readBoolean();
             speed = Math.max(5, Math.min(200, buf.readUnsignedByte()));
             buf.skipBytes(1); // Previous versions sent rewind speed here.
+            if (buf.isReadable(2)) {
+                int selection = buf.readUnsignedByte();
+                selectedMode = selection > 0 && selection < MODES.length ? MODES[selection] : TemporalMode.STOPPED;
+                selectedSpeed = Math.max(10, Math.min(200, buf.readUnsignedByte()));
+            }
         }
 
         @Override
@@ -116,6 +125,8 @@ public final class TemporalNetwork {
             buf.writeBoolean(immune);
             buf.writeByte(speed);
             buf.writeByte(100); // Keep the former rewind-speed field at the fixed 1× rate.
+            buf.writeByte(selectedMode.ordinal());
+            buf.writeByte(selectedSpeed);
         }
     }
 

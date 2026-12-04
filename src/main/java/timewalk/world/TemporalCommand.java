@@ -8,7 +8,7 @@ import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.BlockPos;
 import timewalk.TimeWalk;
-import timewalk.engine.TemporalAction;
+import timewalk.engine.TemporalMode;
 
 import java.util.Collections;
 import java.util.List;
@@ -40,14 +40,14 @@ public final class TemporalCommand extends CommandBase {
             return;
         }
         EntityPlayerMP player = getCommandSenderAsPlayer(sender);
-        TemporalAction action = switch (args[0]) {
-            case "stop" -> TemporalAction.TOGGLE_STOP;
-            case "slow" -> TemporalAction.TOGGLE_SLOW;
-            case "fast" -> TemporalAction.TOGGLE_FAST;
-            case "resume" -> TemporalAction.RESUME;
+        TemporalMode target = switch (args[0]) {
+            case "stop" -> TemporalMode.STOPPED;
+            case "slow" -> TemporalMode.SLOWED;
+            case "fast" -> TemporalMode.ACCELERATED;
+            case "resume" -> TemporalMode.NORMAL;
             default -> throw new WrongUsageException(getUsage(sender));
         };
-        state.request(player, action);
+        state.request(player, target);
     }
 
     @Override
