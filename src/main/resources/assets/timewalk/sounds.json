@@ -1,0 +1,6 @@
+{
+  "watch.chime": {
+    "subtitle": "timewalk.subtitle.watch_chime",
+    "sounds": ["timewalk:watch/chime"]
+  }
+}

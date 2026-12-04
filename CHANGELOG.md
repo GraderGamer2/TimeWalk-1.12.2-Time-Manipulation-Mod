@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0-alpha
+
+- Renamed the item Magic Pocket Watch and added a clock chime for successful activations.
+- Removed the hotbar text panel. The running effect is labeled **active** in green and the next selection is labeled **ready** in yellow.
+- Displayed the time remaining when a Time Stop limit is configured.
+- Enabled single-player Rewind with other mods installed while retaining history boundaries for unsupported world state.
+
 ## 0.3.0-alpha
 
 - Moved time controls onto the Temporal Watch. Shift + right-click cycles abilities, Ctrl + right-click cycles the selected speed, and an unmodified right-click activates the selection.

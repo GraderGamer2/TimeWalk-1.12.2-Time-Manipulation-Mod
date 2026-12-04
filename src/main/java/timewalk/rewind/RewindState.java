@@ -41,11 +41,16 @@ import java.util.Map;
 import java.util.UUID;
 
 final class RewindState {
+    static final String MODDED_BLOCK = "timewalk.history.modded_block";
     static final int MAX_ENTITIES = 2048;
     private static final int MAX_TILES = 4096;
     private static final int MAX_SCHEDULED = 16_384;
 
     private RewindState() {}
+
+    static boolean isVanilla(ResourceLocation id) {
+        return id != null && "minecraft".equals(id.getNamespace());
+    }
 
     record StateTag(NBTTagCompound data, long weight) {
         StateTag(NBTTagCompound data) {
@@ -84,8 +89,8 @@ final class RewindState {
                     throw new Boundary("timewalk.history.mount");
                 }
                 ResourceLocation id = EntityList.getKey(entity);
-                if (id == null || !"minecraft".equals(id.getNamespace())) {
-                    throw new Boundary("timewalk.history.unsupported");
+                if (!isVanilla(id)) {
+                    throw new Boundary("timewalk.history.modded_entity");
                 }
                 NBTTagCompound nbt = entity.writeToNBT(new NBTTagCompound());
                 nbt.setString("id", id.toString());
@@ -99,10 +104,10 @@ final class RewindState {
                 if (tile.isInvalid() || !world.isBlockLoaded(tile.getPos())) {
                     continue;
                 }
-                StateTag tag = new StateTag(tile.writeToNBT(new NBTTagCompound()));
-                if (!tag.data().getString("id").startsWith("minecraft:")) {
-                    throw new Boundary("timewalk.history.unsupported");
+                if (!isVanilla(TileEntity.getKey(tile.getClass()))) {
+                    throw new Boundary("timewalk.history.modded_tile");
                 }
+                StateTag tag = new StateTag(tile.writeToNBT(new NBTTagCompound()));
                 budget.retain(tag.weight());
                 tiles.put(tile.getPos().toLong(), tag);
             }
@@ -112,8 +117,17 @@ final class RewindState {
             if (scheduled.size() > MAX_SCHEDULED || blockEvents.size() > MAX_SCHEDULED) {
                 throw new Boundary("timewalk.history.budget");
             }
-            if (deferred.stream().anyMatch(DeferredUpdate.Attack.class::isInstance)) {
-                throw new Boundary("timewalk.history.unsupported");
+            if (scheduled.stream().anyMatch(tick -> !isVanilla(tick.getBlock().getRegistryName()))
+                || blockEvents.stream().anyMatch(event -> !isVanilla(event.getBlock().getRegistryName()))) {
+                throw new Boundary(MODDED_BLOCK);
+            }
+            for (DeferredUpdate update : deferred) {
+                if (update instanceof DeferredUpdate.Attack) {
+                    throw new Boundary("timewalk.history.unsupported");
+                }
+                if (update instanceof DeferredUpdate.Neighbor neighbor && !isVanilla(neighbor.block().getRegistryName())) {
+                    throw new Boundary(MODDED_BLOCK);
+                }
             }
             budget.retain(128 + 64L * (scheduled.size() + blockEvents.size() + deferred.size()));
             return new WorldSnapshot(Clock.capture(world), entities, tiles, List.copyOf(scheduled), blockEvents, deferred);

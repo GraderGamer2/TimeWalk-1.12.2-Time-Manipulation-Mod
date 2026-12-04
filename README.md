@@ -4,9 +4,9 @@ TimeWalk is a Minecraft 1.12.2 mod for Cleanroom. It changes when the world simu
 
 ## Play
 
-Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.3.0-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
+Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.4.0-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
 
-Hold the Temporal Watch in your main hand, or in your offhand with your main hand empty.
+Hold the Magic Pocket Watch in your main hand, or in your offhand with your main hand empty.
 
 | Control | Behavior |
 | --- | --- |
@@ -14,7 +14,7 @@ Hold the Temporal Watch in your main hand, or in your offhand with your main han
 | Ctrl + right-click | Cycle the selected Speed Up or Slow multiplier. |
 | Right-click | Activate the selected ability and multiplier. Click again with the same setting to return to normal time. |
 
-The indicator above the hotbar shows the selected ability and its multiplier. When an effect is running, the indicator also identifies the active setting. Selecting a different mode or multiplier while time is affected prepares the next right-click.
+The hotbar indicator uses yellow **ready** for the selection applied by the next right-click and green **active** for the effect currently running. A clock chime plays when the watch starts an ability or applies a new multiplier. A timed Time Stop shows its remaining seconds beside the active label.
 
 The watch starts on Stop and remembers the last mode and both multiplier choices for each player. Open **Mods → TimeWalk → Config** to set defaults, change Slow and Rewind player immunity, or adjust Stop behavior.
 
@@ -25,13 +25,13 @@ The watch starts on Stop and remembers the last mode and both multiplier choices
 | Time Slow | 0.9×, 0.8×, 0.7×, 0.6×, 0.5×, 0.4×, 0.3×, 0.2×, 0.1× |
 | Time Rewind | Plays history backward at 1× and ends when the available history runs out. |
 
-Craft the Temporal Watch with a vanilla clock, two gold ingots and two redstone dust. The model uses the 32×32 pocket-watch sprite in `src/main/resources/assets/timewalk/textures/items/temporal_watch.png`.
+Craft the Magic Pocket Watch with a vanilla clock, two gold ingots and two redstone dust. The model uses the 32×32 pocket-watch sprite in `src/main/resources/assets/timewalk/textures/items/temporal_watch.png`.
 
 The host controls time in an integrated server. A dedicated server can enable level-2 operators to use Stop, Slow and Speed Up in its configuration. `/timewalk fast` toggles Speed Up. An operator or the console can type `/timewalk resume` to restore the normal simulation rate.
 
 ## Alpha coverage
 
-Rewind is enabled in single-player with Cleanroom's audited base loader set. It restores recorded blocks, supported vanilla entities and tile inventories, scheduled ticks, world time, weather, dropped items and player inventory. Mounts, player death, commands and incomplete history can reset the usable timeline. Client particles can freeze and slow. Reverse particles, reverse audio, modded storage networks and Forge-only support are development targets.
+Rewind can run in single-player with other mods installed. It restores recorded vanilla blocks, supported entities and tile inventories, scheduled ticks, world time, weather, dropped items and player inventory. Loaded modded mobs or block entities can prevent capture, and unsupported modded block changes reset the timeline. Mounts, player death, commands and incomplete history can also reset it. Client particles can freeze and slow. Reverse particles, reverse audio, modded storage networks and Forge-only support are development targets.
 
 ## Build
 

@@ -1,7 +1,6 @@
 package timewalk.client;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Gui;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.entity.Entity;
 import net.minecraftforge.client.event.ModelRegistryEvent;
@@ -111,7 +110,6 @@ public final class ClientProxy extends CommonProxy {
         int width = game.fontRenderer.getStringWidth(label);
         int x = (event.getResolution().getScaledWidth() - width) / 2;
         int y = event.getResolution().getScaledHeight() - 84;
-        Gui.drawRect(x - 4, y - 2, x + width + 4, y + game.fontRenderer.FONT_HEIGHT + 2, 0x88000000);
         game.fontRenderer.drawStringWithShadow(label, x, y, 0xFFFFFF);
     }
 
@@ -119,11 +117,15 @@ public final class ClientProxy extends CommonProxy {
         if (status.mode == TemporalMode.NORMAL) {
             return I18n.format("timewalk.hud.ready", modeLabel(status.selectedMode, status.selectedSpeed));
         }
-        String active = modeLabel(status.mode, status.speed);
-        if (holdingWatch && (status.mode != status.selectedMode || status.speed != status.selectedSpeed)) {
-            return I18n.format("timewalk.hud.pending", modeLabel(status.selectedMode, status.selectedSpeed), active);
+        String active = I18n.format("timewalk.hud.active", modeLabel(status.mode, status.speed));
+        if (status.mode == TemporalMode.STOPPED && status.stopSecondsRemaining > 0) {
+            active = I18n.format("timewalk.hud.countdown", active, status.stopSecondsRemaining);
         }
-        return I18n.format("timewalk.hud.active", active);
+        if (holdingWatch && (status.mode != status.selectedMode || status.speed != status.selectedSpeed)) {
+            String ready = I18n.format("timewalk.hud.ready", modeLabel(status.selectedMode, status.selectedSpeed));
+            return I18n.format("timewalk.hud.active_and_ready", active, ready);
+        }
+        return active;
     }
 
     private static String modeLabel(TemporalMode mode, int speed) {

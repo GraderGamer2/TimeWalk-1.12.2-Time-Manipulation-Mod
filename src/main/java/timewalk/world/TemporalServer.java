@@ -44,6 +44,7 @@ public final class TemporalServer {
     private boolean extraWorldStep;
     private long realTick;
     private long activeSince;
+    private int stopSecondsRemaining = -1;
     private int deferredCount;
     private boolean applyingDeferred;
 
@@ -118,9 +119,14 @@ public final class TemporalServer {
             || server.getPlayerList().getPlayerByUUID(owner.getUniqueID()) != owner)) {
             resume();
         }
-        if (mode == TemporalMode.STOPPED && TimeWalkConfig.stop.durationSeconds > 0
-            && realTick - activeSince >= 20L * TimeWalkConfig.stop.durationSeconds) {
-            resume();
+        if (mode == TemporalMode.STOPPED) {
+            int seconds = stopSecondsLeft();
+            if (seconds == 0) {
+                resume();
+            } else if (seconds != stopSecondsRemaining) {
+                stopSecondsRemaining = seconds;
+                syncAll();
+            }
         }
         if (mode == TemporalMode.REWINDING && !rewind.available()) {
             resume();
@@ -184,8 +190,8 @@ public final class TemporalServer {
                 }
             }
             case ACTIVATE -> {
-                if (canControl(player)) {
-                    apply(player, selection.mode(), selection.speedFor(selection.mode()));
+                if (canControl(player) && apply(player, selection.mode(), selection.speedFor(selection.mode()))) {
+                    TemporalWatch.playChime(player);
                 }
             }
         }
@@ -208,14 +214,15 @@ public final class TemporalServer {
         return true;
     }
 
-    private void apply(EntityPlayerMP player, TemporalMode target, int speed) {
+    /** Returns true when an ability starts or its active multiplier changes. */
+    private boolean apply(EntityPlayerMP player, TemporalMode target, int speed) {
         if (target == TemporalMode.NORMAL || (mode == target && activeSpeed == speed)) {
             resume();
-            return;
+            return false;
         }
         if (target == TemporalMode.REWINDING && !rewind.begin(player)) {
             show(player, rewind.reason());
-            return;
+            return false;
         }
         if (mode == TemporalMode.REWINDING) {
             rewind.end();
@@ -225,9 +232,20 @@ public final class TemporalServer {
         activeSpeed = speed;
         worldSteps = target == TemporalMode.ACCELERATED ? 1 : 0;
         activeSince = realTick;
+        stopSecondsRemaining = stopSecondsLeft();
         clock.reset();
         projectiles.clear();
         syncAll();
+        return true;
+    }
+
+    private int stopSecondsLeft() {
+        int duration = TimeWalkConfig.stop.durationSeconds;
+        if (mode != TemporalMode.STOPPED || duration <= 0) {
+            return -1;
+        }
+        long ticksLeft = 20L * duration - (realTick - activeSince);
+        return (int) ((Math.max(0, ticksLeft) + 19) / 20);
     }
 
     public void resume() {
@@ -239,6 +257,7 @@ public final class TemporalServer {
         }
         mode = TemporalMode.NORMAL;
         activeSpeed = 100;
+        stopSecondsRemaining = -1;
         owner = null;
         worldSteps = 1;
         projectiles.clear();
@@ -259,7 +278,7 @@ public final class TemporalServer {
         boolean immune = owner != null && exempt(owner);
         WatchSelection selection = WatchSelection.read(player);
         TemporalNetwork.CHANNEL.sendTo(new TemporalNetwork.Status(mode, ownerId, immune, activeSpeed,
-            selection.mode(), selection.speedFor(selection.mode())), player);
+            selection.mode(), selection.speedFor(selection.mode()), stopSecondsRemaining), player);
     }
 
     public void playerLeft(EntityPlayerMP player) {

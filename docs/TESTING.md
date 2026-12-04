@@ -4,6 +4,10 @@
 
 Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget and oversized frame rejection. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
 
+## Verified in 0.4.0-alpha
+
+The installable JAR ran on Cleanroom 0.7.17-alpha with VintageFix 0.7.2 and Fugue 0.25.5. The client displayed Magic Pocket Watch, yellow ready, green active, and the chime subtitle. A six-second Time Stop counted down, stayed visible after switching hotbar slots, and expired automatically. Rewind restored the grass area after a gold block was placed while both additional mods were loaded. All nine unit tests passed.
+
 ## Verified in 0.3.0-alpha
 
 A Cleanroom 0.7.17-alpha test world accepted the three watch gestures through actual mouse and modifier presses. A held right-click and held modifier clicks each sent one action. The watch selected and applied a new setting during Stop, Slow, and Speed Up while the HUD showed the active setting alongside pending changes. Rewind activated at 1× and a second activation resumed normal time. The unit tests cover the mode cycle and every step and wrap of both multiplier lists.
@@ -20,8 +24,8 @@ A disposable flat world on Cleanroom 0.7.17-alpha ran all three modes. The serve
 
 | Area | Check |
 | --- | --- |
-| Watch | Use Shift + right-click to cycle the four modes. Hold a right-click and verify it sends one activation. Use Ctrl + right-click during Stop, Slow and Speed Up. Verify the HUD shows both the selected and active settings, then apply the pending multiplier with an unmodified click. |
-| Stop | Activate Stop using the watch. Verify that mobs, item age, furnace progress, daylight and scheduled redstone stop. Walk, break and place blocks, open a chest and fire a projectile. Resume and check queued updates apply once. |
+| Watch | Use Shift + right-click to cycle the four modes. Hold a right-click and verify it sends one activation and plays one chime. Use Ctrl + right-click and verify that the selection shows yellow **ready** and the running effect shows green **active**. Apply the selection with an unmodified click. |
+| Stop | Activate Stop using the watch. Verify that mobs, item age, furnace progress, daylight and scheduled redstone stop. Walk, break and place blocks, open a chest and fire a projectile. Resume and check deferred updates apply once. Configure a timer and verify the displayed seconds count down until time resumes. |
 | Slow | Verify 0.1×, 0.5× and 0.9× against the normal world clock. Toggle player immunity and check sprinting, jumping, camera and menus. Test beyond one render frame and across multiple worlds. |
 | Speed Up | Verify 1.1×, 1.7× and 2.0× against world time, entity age and Forge world-tick events. Check player and vehicle ticks stay regular. Toggle Speed Up with the watch and with `/timewalk fast`. |
 | Rewind | Move an item between a chest and a player. Release a projectile, place and break blocks, then activate Rewind. Check that the server consumes one history frame per tick. Compare inventory totals, entity presence, block state and pending ticks to the earlier timeline. Rewind across death and spawning of non-player entities. |

@@ -34,7 +34,7 @@ abstract class ChunkMixin {
         World world = chunk.getWorld();
         var rewind = timewalk$engine(world);
         if (rewind != null && rewind.isRecording()) {
-            rewind.blockChanged((WorldServer) world, pos, chunk.getBlockState(pos));
+            rewind.blockChanged((WorldServer) world, pos, chunk.getBlockState(pos), block);
         }
     }
 

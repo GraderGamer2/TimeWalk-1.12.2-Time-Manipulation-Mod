@@ -85,16 +85,19 @@ public final class TemporalNetwork {
         public int speed = 100;
         public TemporalMode selectedMode = TemporalMode.STOPPED;
         public int selectedSpeed = 100;
+        public int stopSecondsRemaining = -1;
 
         public Status() {}
 
-        public Status(TemporalMode mode, UUID owner, boolean immune, int speed, TemporalMode selectedMode, int selectedSpeed) {
+        public Status(TemporalMode mode, UUID owner, boolean immune, int speed, TemporalMode selectedMode,
+                      int selectedSpeed, int stopSecondsRemaining) {
             this.mode = mode;
             this.owner = owner;
             this.immune = immune;
             this.speed = speed;
             this.selectedMode = selectedMode;
             this.selectedSpeed = selectedSpeed;
+            this.stopSecondsRemaining = stopSecondsRemaining;
         }
 
         @Override
@@ -112,6 +115,9 @@ public final class TemporalNetwork {
                 selectedMode = selection > 0 && selection < MODES.length ? MODES[selection] : TemporalMode.STOPPED;
                 selectedSpeed = Math.max(10, Math.min(200, buf.readUnsignedByte()));
             }
+            if (buf.isReadable(2)) {
+                stopSecondsRemaining = buf.readShort();
+            }
         }
 
         @Override
@@ -127,6 +133,7 @@ public final class TemporalNetwork {
             buf.writeByte(100); // Keep the former rewind-speed field at the fixed 1× rate.
             buf.writeByte(selectedMode.ordinal());
             buf.writeByte(selectedSpeed);
+            buf.writeShort(stopSecondsRemaining);
         }
     }
 

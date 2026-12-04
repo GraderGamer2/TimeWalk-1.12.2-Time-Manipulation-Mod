@@ -11,7 +11,6 @@ import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
-import net.minecraftforge.fml.common.Loader;
 import timewalk.TimeWalk;
 import timewalk.config.TimeWalkConfig;
 import timewalk.engine.History;
@@ -35,12 +34,9 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 public final class RewindEngine {
-    private static final Set<String> AUDITED_MOD_IDS = Set.of("minecraft", "mcp", "fml", "forge",
-        "cleanroom", "cleanroomloader", "cleanmix", "mixinbooter", "configanytime", "timewalk");
     private static final int MAX_BLOCKS_PER_FRAME = 16_384;
     private static final int MIB = 1 << 20;
     private static final String EMPTY = "timewalk.history.empty";
@@ -49,7 +45,6 @@ public final class RewindEngine {
     private final TemporalServer state;
     private final History<Frame> history = new History<>();
     private final Map<WorldServer, Long2ObjectOpenHashMap<IBlockState>> blocks = new IdentityHashMap<>();
-    private final boolean auditedMods;
 
     private Checkpoint baseline;
     private int blockCount;
@@ -59,8 +54,6 @@ public final class RewindEngine {
 
     public RewindEngine(TemporalServer state) {
         this.state = state;
-        auditedMods = Loader.instance().getActiveModList().stream()
-            .allMatch(mod -> AUDITED_MOD_IDS.contains(mod.getModId().toLowerCase(java.util.Locale.ROOT)));
     }
 
     public boolean isRecording() {
@@ -88,8 +81,13 @@ public final class RewindEngine {
         }
     }
 
-    public void blockChanged(WorldServer world, BlockPos pos, IBlockState oldState) {
+    public void blockChanged(WorldServer world, BlockPos pos, IBlockState oldState, IBlockState newState) {
         if (!isRecording()) {
+            return;
+        }
+        if (!RewindState.isVanilla(oldState.getBlock().getRegistryName())
+            || !RewindState.isVanilla(newState.getBlock().getRegistryName())) {
+            boundary(RewindState.MODDED_BLOCK);
             return;
         }
         if (blockCount >= MAX_BLOCKS_PER_FRAME || !baseline.worlds().containsKey(world)) {
@@ -144,12 +142,8 @@ public final class RewindEngine {
     }
 
     public boolean begin(EntityPlayerMP player) {
-        if (state.server().isDedicatedServer() || state.server().getCurrentPlayerCount() != 1) {
+        if (solePlayer() != player) {
             reason = "timewalk.history.session";
-            return false;
-        }
-        if (!auditedMods) {
-            reason = "timewalk.history.mods";
             return false;
         }
         if (player.isRiding() || player.isBeingRidden() || player.isPlayerSleeping()) {
@@ -230,10 +224,8 @@ public final class RewindEngine {
     }
 
     private EntityPlayerMP solePlayer() {
-        if (state.server().isDedicatedServer() || !auditedMods || state.server().getPlayerList().getPlayers().size() != 1) {
-            return null;
-        }
-        return state.server().getPlayerList().getPlayers().getFirst();
+        var players = state.server().getPlayerList().getPlayers();
+        return state.server().isDedicatedServer() || players.size() != 1 ? null : players.getFirst();
     }
 
     private List<WorldServer> worlds() {
