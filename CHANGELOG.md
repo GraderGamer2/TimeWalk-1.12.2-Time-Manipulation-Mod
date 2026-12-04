@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3-alpha
+
+- Fixed Rewind stopping when a still-loaded chunk finished initial terrain generation.
+- Check affected block entities before restoring a frame that changes them.
+- Record Rewind requests and failed playback checks in the debug log.
+
 ## 0.4.2-alpha
 
 - Kept Rewind history through staged terrain generation and scheduled block updates in newly loaded chunks.

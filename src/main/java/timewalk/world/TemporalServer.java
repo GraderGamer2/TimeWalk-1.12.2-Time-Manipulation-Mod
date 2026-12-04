@@ -11,6 +11,7 @@ import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.fml.common.FMLCommonHandler;
+import timewalk.TimeWalk;
 import timewalk.config.TimeWalkConfig;
 import timewalk.engine.PlayerClock;
 import timewalk.engine.SimulationClock;
@@ -156,6 +157,7 @@ public final class TemporalServer {
         if (mode == TemporalMode.REWINDING && !rewind.step(owner, TimeWalkConfig.rewind.temporalImmunity)) {
             EntityPlayerMP previousOwner = owner;
             String reason = rewind.reason();
+            TimeWalk.LOG.debug("Rewind playback stopped ({})", reason);
             resume();
             show(previousOwner, reason);
         }
@@ -236,6 +238,7 @@ public final class TemporalServer {
             return false;
         }
         if (target == TemporalMode.REWINDING && !rewind.begin(player)) {
+            TimeWalk.LOG.debug("Rewind activation refused ({})", rewind.reason());
             show(player, rewind.reason());
             return false;
         }

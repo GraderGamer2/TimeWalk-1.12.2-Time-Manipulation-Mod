@@ -261,7 +261,7 @@ public final class RewindEngine {
         }
         var changes = blocks.computeIfAbsent(world, ignored -> new Long2ObjectOpenHashMap<>());
         if (!changes.containsKey(pos.toLong())) {
-            changes.put(pos.toLong(), new BlockBefore(oldState, ((ChunkHistoryAccess) chunk).timewalk$historyIdentity()));
+            changes.put(pos.toLong(), new BlockBefore(oldState, ((ChunkHistoryAccess) chunk).timewalk$terrainIdentity()));
             blockCount++;
         }
     }
@@ -328,6 +328,7 @@ public final class RewindEngine {
         // Cover jobs that ran after the last completed server tick before suspending forward ticks.
         record(now, true);
         history.expire(now);
+        TimeWalk.LOG.debug("Rewind requested with {} recorded frames ({})", history.size(), reason);
         if (!available()) {
             return false;
         }
@@ -433,6 +434,16 @@ public final class RewindEngine {
                 BlockPos pos = BlockPos.fromLong(entry.getLongKey());
                 if (reverse && !entry.getValue().after().equals(requireChunk(world, chunkKey(pos)).getBlockState(pos))) {
                     throw new Boundary("timewalk.history.state_changed");
+                }
+            }
+            if (reverse) {
+                for (var entry : delta.tiles().long2ObjectEntrySet()) {
+                    BlockPos pos = BlockPos.fromLong(entry.getLongKey());
+                    TileEntity tile = requireChunk(world, chunkKey(pos)).getTileEntity(pos, Chunk.EnumCreateEntityType.CHECK);
+                    StateTag actual = tile == null || tile.isInvalid() ? null : RewindState.tileTag(tile);
+                    if (!Objects.equals(entry.getValue().after(), actual)) {
+                        throw new Boundary("timewalk.history.state_changed");
+                    }
                 }
             }
             if (reverse && !delta.queuesMatch(world, state)) {
@@ -583,7 +594,7 @@ public final class RewindEngine {
 
     private record Plan(Map<WorldDelta, Map<UUID, Entity>> created, Destination destination) {}
 
-    private record BlockBefore(IBlockState state, Object chunk) {}
+    private record BlockBefore(IBlockState state, Object terrain) {}
 
     private record Change<T>(T before, T after) {
         T side(boolean reverse) {
@@ -638,11 +649,15 @@ public final class RewindEngine {
                 for (var entry : dirtyBlocks.long2ObjectEntrySet()) {
                     BlockPos pos = BlockPos.fromLong(entry.getLongKey());
                     BlockBefore old = entry.getValue();
-                    if (rememberChunk(world, chunks, chunkKey(pos)) != old.chunk()) {
+                    Chunk chunk = requireChunk(world, chunkKey(pos));
+                    // A write and terrain generation can touch the same chunk in one tick.
+                    // Keep that guard local to capture. Playback checks the affected state.
+                    if (((ChunkHistoryAccess) chunk).timewalk$terrainIdentity() != old.terrain()) {
                         throw new Boundary(CHUNK_CHANGED);
                     }
-                    IBlockState next = requireChunk(world, chunkKey(pos)).getBlockState(pos);
+                    IBlockState next = chunk.getBlockState(pos);
                     if (!old.state().equals(next)) {
+                        rememberChunk(world, chunks, chunkKey(pos));
                         changedBlocks.put(entry.getLongKey(), new Change<>(old.state(), next));
                     }
                 }

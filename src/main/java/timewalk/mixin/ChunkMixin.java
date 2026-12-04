@@ -25,6 +25,8 @@ import timewalk.rewind.RewindEngine;
 abstract class ChunkMixin implements ChunkHistoryAccess {
     @Unique
     private Object timewalk$historyIdentity;
+    @Unique
+    private Object timewalk$terrainIdentity;
 
     @Override
     public Object timewalk$historyIdentity() {
@@ -34,9 +36,18 @@ abstract class ChunkMixin implements ChunkHistoryAccess {
         return timewalk$historyIdentity;
     }
 
+    @Override
+    public Object timewalk$terrainIdentity() {
+        if (timewalk$terrainIdentity == null) {
+            timewalk$terrainIdentity = new Object();
+        }
+        return timewalk$terrainIdentity;
+    }
+
     @Inject(method = "onUnload", at = @At("HEAD"))
     private void timewalk$discardHistoryIdentity(CallbackInfo ci) {
         timewalk$historyIdentity = null;
+        timewalk$terrainIdentity = null;
     }
 
     @WrapMethod(method = "populate(Lnet/minecraft/world/gen/IChunkGenerator;)V")
@@ -47,7 +58,7 @@ abstract class ChunkMixin implements ChunkHistoryAccess {
             original.call(generator);
         } else {
             if (!chunk.isTerrainPopulated()) {
-                timewalk$historyIdentity = null;
+                timewalk$terrainIdentity = null;
             }
             state.rewind().populateChunk(chunk, () -> original.call(generator));
         }

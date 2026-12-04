@@ -4,13 +4,19 @@
 
 Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget and oversized frame rejection. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
 
+## Verified in 0.4.3-alpha
+
+With Cleanroom 0.7.17-alpha and fifteen companion mods including Distant Horizons 3.4.0 and Alfheim 1.6, Rewind played recorded world ticks backward on all fifteen flight attempts. Two attempts ended early at a genuine unload. A separate forced unload and reload stopped playback before changing a saved block. The same build restored a chest transfer and pending ticks, preserved the riding link on a spider jockey, and passed the Stop, Slow and Speed Up rate checks. All nine unit tests passed.
+
+Real mouse input selected and started Rewind. In the 0.4.2-alpha trace, a chunk finished generation without unloading, and the watch stopped before undoing a block edit in that chunk. In 0.4.3-alpha, the same scenario restored the block and the client displayed Rewind as active. Disabling Rewind immunity also moved the player backward. A separate test changed a chest during playback. Rewind stopped at that frame and preserved the chest, the transferred items, and the block edit together.
+
 ## Verified in 0.4.2-alpha
 
 The installable JAR ran in a default-terrain Cleanroom 0.7.17-alpha world with fifteen companion mods, including Distant Horizons 3.4.0, Alfheim 1.6, Fugue 0.25.5 and VintageFix 0.7.2. Four chunks arrived in the same tick as a chest transfer and new block updates. Rewind restored the block and chest, removed the new update in loaded terrain and restored the original timing of a rescheduled update. An update waiting for unloaded terrain stayed queued. The recorder left an unload request intact, and the frame that required the reloaded chunk stopped before changing the saved block.
 
 Rewind restored the health of a spider and its skeleton rider while preserving the pair. A dismount ended the old recording window, and history became available again on the new timeline. Stop, 0.5× Slow and 1.5× Speed Up ran at their expected rates. All nine unit tests passed.
 
-During continuous flight with terrain streaming, all fifteen watch presses started Rewind and twelve moved the world clock backward within the six-tick observation window. Playback stopped early when a frame needed a chunk that had unloaded or been replaced. The loading or unloading history-reset message from 0.4.1-alpha did not recur.
+During continuous flight with terrain streaming, all fifteen watch presses started Rewind and twelve moved the world clock backward within the six-tick observation window. Short attempts reported unloaded chunks. The 0.4.3-alpha tests later found that initial population could also trigger that message. The loading or unloading history-reset message from 0.4.1-alpha did not recur.
 
 ## Verified in 0.4.1-alpha
 
