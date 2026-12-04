@@ -23,6 +23,7 @@ import net.minecraft.network.play.server.SPacketTimeUpdate;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.NextTickListEntry;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.storage.WorldInfo;
@@ -38,6 +39,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 final class RewindState {
@@ -50,6 +52,31 @@ final class RewindState {
 
     static boolean isVanilla(ResourceLocation id) {
         return id != null && "minecraft".equals(id.getNamespace());
+    }
+
+    static boolean records(Entity entity) {
+        return !(entity instanceof EntityPlayerMP) && !entity.isDead;
+    }
+
+    static StateTag entityTag(Entity entity) {
+        if (entity.isRiding() || entity.isBeingRidden()) {
+            throw new Boundary("timewalk.history.mount");
+        }
+        ResourceLocation id = EntityList.getKey(entity);
+        if (!isVanilla(id)) {
+            throw new Boundary("timewalk.history.modded_entity");
+        }
+        NBTTagCompound nbt = entity.writeToNBT(new NBTTagCompound());
+        nbt.setString("id", id.toString());
+        nbt.setInteger("TimeWalkTicks", entity.ticksExisted);
+        return new StateTag(nbt);
+    }
+
+    static StateTag tileTag(TileEntity tile) {
+        if (!isVanilla(TileEntity.getKey(tile.getClass()))) {
+            throw new Boundary("timewalk.history.modded_tile");
+        }
+        return new StateTag(tile.writeToNBT(new NBTTagCompound()));
     }
 
     record StateTag(NBTTagCompound data, long weight) {
@@ -82,20 +109,11 @@ final class RewindState {
             }
             Map<UUID, StateTag> entities = new LinkedHashMap<>();
             for (Entity entity : world.loadedEntityList) {
-                if (entity instanceof EntityPlayerMP || entity.isDead) {
+                if (!records(entity) || world.getChunkProvider().getLoadedChunk(
+                    MathHelper.floor(entity.posX) >> 4, MathHelper.floor(entity.posZ) >> 4) == null) {
                     continue;
                 }
-                if (entity.isRiding() || entity.isBeingRidden()) {
-                    throw new Boundary("timewalk.history.mount");
-                }
-                ResourceLocation id = EntityList.getKey(entity);
-                if (!isVanilla(id)) {
-                    throw new Boundary("timewalk.history.modded_entity");
-                }
-                NBTTagCompound nbt = entity.writeToNBT(new NBTTagCompound());
-                nbt.setString("id", id.toString());
-                nbt.setInteger("TimeWalkTicks", entity.ticksExisted);
-                StateTag tag = new StateTag(nbt);
+                StateTag tag = entityTag(entity);
                 budget.retain(tag.weight());
                 entities.put(entity.getUniqueID(), tag);
             }
@@ -104,10 +122,7 @@ final class RewindState {
                 if (tile.isInvalid() || !world.isBlockLoaded(tile.getPos())) {
                     continue;
                 }
-                if (!isVanilla(TileEntity.getKey(tile.getClass()))) {
-                    throw new Boundary("timewalk.history.modded_tile");
-                }
-                StateTag tag = new StateTag(tile.writeToNBT(new NBTTagCompound()));
+                StateTag tag = tileTag(tile);
                 budget.retain(tag.weight());
                 tiles.put(tile.getPos().toLong(), tag);
             }
@@ -278,7 +293,8 @@ final class RewindState {
     }
 
     record ScheduledDelta(List<NextTickListEntry> removed, List<NextTickListEntry> added) {
-        static ScheduledDelta between(List<NextTickListEntry> before, List<NextTickListEntry> after) {
+        static ScheduledDelta between(List<NextTickListEntry> before, List<NextTickListEntry> after,
+                                      Set<NextTickListEntry> initialTicks) {
             if (before.size() == after.size()) {
                 int index = 0;
                 while (index < before.size() && before.get(index) == after.get(index)) {
@@ -288,7 +304,9 @@ final class RewindState {
                     return new ScheduledDelta(List.of(), List.of());
                 }
             }
-            return new ScheduledDelta(absentFrom(before, after), absentFrom(after, before));
+            List<NextTickListEntry> added = absentFrom(after, before);
+            added.removeIf(initialTicks::contains);
+            return new ScheduledDelta(absentFrom(before, after), added);
         }
 
         private static List<NextTickListEntry> absentFrom(List<NextTickListEntry> source, List<NextTickListEntry> other) {

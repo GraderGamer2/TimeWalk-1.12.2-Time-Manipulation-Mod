@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1-alpha
+
+- Kept Stop and Slow active under large batches of neighbor updates. Chunk initialization runs its own callbacks, and a full queue settles pending neighbor updates while retaining the selected rate.
+- Preserved Rewind history through routine chunk streaming and checked the loaded chunk instance before restoring affected resources.
+- Restricted world hooks to the active server worlds on the server thread.
+
 ## 0.4.0-alpha
 
 - Renamed the item Magic Pocket Watch and added a clock chime for successful activations.

@@ -23,7 +23,7 @@ abstract class WorldServerMixin {
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void timewalk$schedule(CallbackInfo ci) {
         WorldServer world = (WorldServer) (Object) this;
-        var state = TimeWalk.state(world.getMinecraftServer());
+        var state = TimeWalk.worldState(world);
         if (state == null) {
             return;
         }
@@ -32,8 +32,10 @@ abstract class WorldServerMixin {
             return;
         }
         // Always service the chunk data needed by an active player.
-        world.getChunkProvider().tick();
-        world.getPlayerChunkMap().tick();
+        state.serviceChunks(() -> {
+            world.getChunkProvider().tick();
+            world.getPlayerChunkMap().tick();
+        });
         ci.cancel();
     }
 
@@ -68,6 +70,6 @@ abstract class WorldServerMixin {
 
     @Unique
     private TemporalServer timewalk$state() {
-        return TimeWalk.state(((WorldServer) (Object) this).getMinecraftServer());
+        return TimeWalk.worldState((WorldServer) (Object) this);
     }
 }

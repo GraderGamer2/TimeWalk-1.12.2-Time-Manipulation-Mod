@@ -1,6 +1,9 @@
 package timewalk;
 
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
+import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.Mod;
@@ -64,5 +67,15 @@ public final class TimeWalk {
     public static TemporalServer state(MinecraftServer server) {
         TemporalServer active = state;
         return active != null && active.server() == server ? active : null;
+    }
+
+    public static TemporalServer worldState(World world) {
+        if (!(world instanceof WorldServer serverWorld)) {
+            return null;
+        }
+        MinecraftServer server = serverWorld.getMinecraftServer();
+        TemporalServer active = state(server);
+        return active != null && server.isCallingFromMinecraftThread()
+            && DimensionManager.getWorld(world.provider.getDimension()) == serverWorld ? active : null;
     }
 }

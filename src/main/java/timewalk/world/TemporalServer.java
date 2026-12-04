@@ -47,6 +47,7 @@ public final class TemporalServer {
     private int stopSecondsRemaining = -1;
     private int deferredCount;
     private boolean applyingDeferred;
+    private boolean servicingChunks;
 
     public TemporalServer(MinecraftServer server) {
         this.server = server;
@@ -71,6 +72,20 @@ public final class TemporalServer {
 
     public boolean isExtraWorldStep() {
         return extraWorldStep;
+    }
+
+    public void serviceChunks(Runnable service) {
+        boolean wasServicing = servicingChunks;
+        servicingChunks = true;
+        try {
+            service.run();
+        } finally {
+            servicingChunks = wasServicing;
+        }
+    }
+
+    public boolean isServicingChunks() {
+        return servicingChunks;
     }
 
     public void runExtraWorldStep(WorldServer world, FMLCommonHandler handler) {
@@ -300,12 +315,20 @@ public final class TemporalServer {
         if (worldStep() || applyingDeferred || mode == TemporalMode.REWINDING) {
             return false;
         }
-        if (deferredCount == QUEUE_LIMIT) {
-            EntityPlayerMP previousOwner = owner;
-            resume();
-            drain(world);
-            show(previousOwner, "timewalk.control.queue_limit");
+        if (servicingChunks && update instanceof DeferredUpdate.Neighbor) {
             return false;
+        }
+        if (deferredCount >= QUEUE_LIMIT) {
+            drain(world, true);
+            if (deferredCount >= QUEUE_LIMIT) {
+                if (update instanceof DeferredUpdate.Attack) {
+                    EntityPlayerMP previousOwner = owner;
+                    resume();
+                    drain(world);
+                    show(previousOwner, "timewalk.control.damage_limit");
+                }
+                return false;
+            }
         }
         deferred.computeIfAbsent(world, ignored -> new ArrayDeque<>()).addLast(update);
         deferredCount++;
@@ -313,19 +336,37 @@ public final class TemporalServer {
     }
 
     public void drain(WorldServer world) {
+        drain(world, false);
+    }
+
+    private void drain(WorldServer world, boolean neighborsOnly) {
         ArrayDeque<DeferredUpdate> queue = deferred.remove(world);
         if (queue == null) {
             return;
         }
         deferredCount -= queue.size();
+        if (neighborsOnly) {
+            var attacks = new ArrayDeque<DeferredUpdate>();
+            for (DeferredUpdate update : queue) {
+                if (update instanceof DeferredUpdate.Attack) {
+                    attacks.addLast(update);
+                }
+            }
+            if (!attacks.isEmpty()) {
+                deferred.put(world, attacks);
+                deferredCount += attacks.size();
+            }
+        }
+        boolean wasApplying = applyingDeferred;
         applyingDeferred = true;
         try {
-            DeferredUpdate update;
-            while ((update = queue.pollFirst()) != null) {
-                update.apply(world);
+            for (DeferredUpdate update : queue) {
+                if (!neighborsOnly || update instanceof DeferredUpdate.Neighbor) {
+                    update.apply(world);
+                }
             }
         } finally {
-            applyingDeferred = false;
+            applyingDeferred = wasApplying;
         }
     }
 

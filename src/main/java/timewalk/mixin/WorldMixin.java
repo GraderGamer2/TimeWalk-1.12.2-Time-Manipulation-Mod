@@ -29,7 +29,7 @@ abstract class WorldMixin {
 
     @Unique
     private TemporalServer timewalk$server() {
-        return timewalk$world() instanceof WorldServer serverWorld ? TimeWalk.state(serverWorld.getMinecraftServer()) : null;
+        return TimeWalk.worldState(timewalk$world());
     }
 
     @Unique

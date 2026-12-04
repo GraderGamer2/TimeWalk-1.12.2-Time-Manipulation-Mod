@@ -4,6 +4,12 @@
 
 Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget and oversized frame rejection. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
 
+## Verified in 0.4.1-alpha
+
+Both packaged versions ran the same regression in a default-terrain Cleanroom 0.7.17-alpha world with VintageFix 0.7.2 and Fugue 0.25.5. Each burst of 20,000 neighbor notifications canceled Stop and Slow in 0.4.0-alpha. In 0.4.1-alpha, the world and a dropped item advanced 0 ticks in Stop, 10 at 0.5×, and 30 at 1.5× over 20 server ticks. All activations used the watch's server control path.
+
+TimeWalk 0.4.0-alpha refused Rewind after four new chunks loaded. The updated build removed a placed block and returned three diamonds from the player inventory to the chest across the same chunk loads. A separate case unloaded and reloaded a chunk with a recorded block edit. Rewind stopped at the unavailable frame and preserved the edit. All nine unit tests passed.
+
 ## Verified in 0.4.0-alpha
 
 The installable JAR ran on Cleanroom 0.7.17-alpha with VintageFix 0.7.2 and Fugue 0.25.5. The client displayed Magic Pocket Watch, yellow ready, green active, and the chime subtitle. A six-second Time Stop counted down, stayed visible after switching hotbar slots, and expired automatically. Rewind restored the grass area after a gold block was placed while both additional mods were loaded. All nine unit tests passed.
@@ -29,7 +35,7 @@ A disposable flat world on Cleanroom 0.7.17-alpha ran all three modes. The serve
 | Slow | Verify 0.1×, 0.5× and 0.9× against the normal world clock. Toggle player immunity and check sprinting, jumping, camera and menus. Test beyond one render frame and across multiple worlds. |
 | Speed Up | Verify 1.1×, 1.7× and 2.0× against world time, entity age and Forge world-tick events. Check player and vehicle ticks stay regular. Toggle Speed Up with the watch and with `/timewalk fast`. |
 | Rewind | Move an item between a chest and a player. Release a projectile, place and break blocks, then activate Rewind. Check that the server consumes one history frame per tick. Compare inventory totals, entity presence, block state and pending ticks to the earlier timeline. Rewind across death and spawning of non-player entities. |
-| Boundaries | Move towards an unloaded chunk, cross dimensions, use an unsupported GUI or hit the capture budget. Verify that rewind stops rather than crossing incomplete history. Verify restored blocks cannot trap the player. |
+| Boundaries | Load unrelated chunks while recording and verify that Rewind still restores a block or inventory transfer. Unload or reload an affected chunk and verify that the frame stops playback before any part of its transaction is restored. Verify restored blocks cannot trap the player. |
 | Multiplayer | Try toggling from an unprivileged account, disconnect the activator during Stop and check operation on host and client. |
 | Mod packs | Test loaded factories, pipe networks, mobs and performance-mod combinations against the roadmap. Record exact versions before reporting support. |
 
