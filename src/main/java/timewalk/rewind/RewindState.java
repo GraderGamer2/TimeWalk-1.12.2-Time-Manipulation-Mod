@@ -23,9 +23,11 @@ import net.minecraft.network.play.server.SPacketTimeUpdate;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.NextTickListEntry;
 import net.minecraft.world.WorldServer;
+import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.storage.WorldInfo;
 import timewalk.mixin.NbtLongArrayAccess;
 import timewalk.mixin.WorldAccess;
@@ -35,6 +37,7 @@ import timewalk.world.TemporalServer;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,6 +47,7 @@ import java.util.UUID;
 
 final class RewindState {
     static final String MODDED_BLOCK = "timewalk.history.modded_block";
+    static final String MOUNT = "timewalk.history.mount";
     static final int MAX_ENTITIES = 2048;
     private static final int MAX_TILES = 4096;
     private static final int MAX_SCHEDULED = 16_384;
@@ -58,18 +62,27 @@ final class RewindState {
         return !(entity instanceof EntityPlayerMP) && !entity.isDead;
     }
 
+    static Chunk loadedChunk(WorldServer world, long key) {
+        // The provider's getLoadedChunk clears the pending unload flag.
+        Chunk chunk = world.getChunkProvider().loadedChunks.get(key);
+        return chunk != null && chunk.isLoaded() ? chunk : null;
+    }
+
+    static long chunkKey(BlockPos pos) {
+        return ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
     static StateTag entityTag(Entity entity) {
-        if (entity.isRiding() || entity.isBeingRidden()) {
-            throw new Boundary("timewalk.history.mount");
-        }
         ResourceLocation id = EntityList.getKey(entity);
         if (!isVanilla(id)) {
             throw new Boundary("timewalk.history.modded_entity");
         }
         NBTTagCompound nbt = entity.writeToNBT(new NBTTagCompound());
+        // Each loaded entity is recorded separately. Keep riding links for validation.
+        nbt.removeTag("Passengers");
         nbt.setString("id", id.toString());
         nbt.setInteger("TimeWalkTicks", entity.ticksExisted);
-        return new StateTag(nbt);
+        return new StateTag(nbt, Mounts.capture(entity));
     }
 
     static StateTag tileTag(TileEntity tile) {
@@ -79,9 +92,35 @@ final class RewindState {
         return new StateTag(tile.writeToNBT(new NBTTagCompound()));
     }
 
-    record StateTag(NBTTagCompound data, long weight) {
+    record Mounts(UUID vehicle, List<UUID> passengers) {
+        private static final Mounts EMPTY = new Mounts(null, List.of());
+
+        static Mounts capture(Entity entity) {
+            Entity vehicle = entity.getRidingEntity();
+            if (vehicle == null && !entity.isBeingRidden()) {
+                return EMPTY;
+            }
+            return new Mounts(vehicle == null ? null : vehicle.getUniqueID(),
+                entity.getPassengers().stream().map(Entity::getUniqueID).toList());
+        }
+
+        boolean mounted() {
+            return vehicle != null || !passengers.isEmpty();
+        }
+
+        boolean complete(Map<UUID, StateTag> entities) {
+            return (vehicle == null || entities.containsKey(vehicle))
+                && (passengers.isEmpty() || passengers.stream().allMatch(entities::containsKey));
+        }
+    }
+
+    record StateTag(NBTTagCompound data, Mounts mounts, long weight) {
         StateTag(NBTTagCompound data) {
-            this(data, weightOf(data, 0));
+            this(data, Mounts.EMPTY);
+        }
+
+        StateTag(NBTTagCompound data, Mounts mounts) {
+            this(data, mounts, weightOf(data, 0) + (mounts.mounted() ? 64L + 24L * mounts.passengers().size() : 0));
         }
     }
 
@@ -109,32 +148,49 @@ final class RewindState {
             }
             Map<UUID, StateTag> entities = new LinkedHashMap<>();
             for (Entity entity : world.loadedEntityList) {
-                if (!records(entity) || world.getChunkProvider().getLoadedChunk(
-                    MathHelper.floor(entity.posX) >> 4, MathHelper.floor(entity.posZ) >> 4) == null) {
+                if (!records(entity) || loadedChunk(world, ChunkPos.asLong(
+                    MathHelper.floor(entity.posX) >> 4, MathHelper.floor(entity.posZ) >> 4)) == null) {
                     continue;
                 }
                 StateTag tag = entityTag(entity);
                 budget.retain(tag.weight());
                 entities.put(entity.getUniqueID(), tag);
             }
+            for (StateTag tag : entities.values()) {
+                if (!tag.mounts().complete(entities)) {
+                    throw new Boundary(MOUNT);
+                }
+            }
             Long2ObjectOpenHashMap<StateTag> tiles = new Long2ObjectOpenHashMap<>();
             for (TileEntity tile : world.loadedTileEntityList) {
-                if (tile.isInvalid() || !world.isBlockLoaded(tile.getPos())) {
+                var pos = tile.getPos();
+                if (tile.isInvalid() || loadedChunk(world, chunkKey(pos)) == null) {
                     continue;
                 }
                 StateTag tag = tileTag(tile);
                 budget.retain(tag.weight());
-                tiles.put(tile.getPos().toLong(), tag);
+                tiles.put(pos.toLong(), tag);
             }
-            var scheduled = ((WorldServerAccess) world).getPendingTickListEntriesTreeSet();
             List<BlockEventData> blockEvents = BlockEvents.copy(world);
             List<DeferredUpdate> deferred = state.deferred(world);
-            if (scheduled.size() > MAX_SCHEDULED || blockEvents.size() > MAX_SCHEDULED) {
+            if (blockEvents.size() > MAX_SCHEDULED) {
                 throw new Boundary("timewalk.history.budget");
             }
-            if (scheduled.stream().anyMatch(tick -> !isVanilla(tick.getBlock().getRegistryName()))
-                || blockEvents.stream().anyMatch(event -> !isVanilla(event.getBlock().getRegistryName()))) {
+            if (blockEvents.stream().anyMatch(event -> !isVanilla(event.getBlock().getRegistryName()))) {
                 throw new Boundary(MODDED_BLOCK);
+            }
+            List<NextTickListEntry> scheduled = new ArrayList<>();
+            for (NextTickListEntry tick : ((WorldServerAccess) world).getPendingTickListEntriesTreeSet()) {
+                if (loadedChunk(world, chunkKey(tick.position)) == null) {
+                    continue;
+                }
+                if (!isVanilla(tick.getBlock().getRegistryName())) {
+                    throw new Boundary(MODDED_BLOCK);
+                }
+                if (scheduled.size() >= MAX_SCHEDULED) {
+                    throw new Boundary("timewalk.history.budget");
+                }
+                scheduled.add(tick);
             }
             for (DeferredUpdate update : deferred) {
                 if (update instanceof DeferredUpdate.Attack) {
@@ -145,7 +201,7 @@ final class RewindState {
                 }
             }
             budget.retain(128 + 64L * (scheduled.size() + blockEvents.size() + deferred.size()));
-            return new WorldSnapshot(Clock.capture(world), entities, tiles, List.copyOf(scheduled), blockEvents, deferred);
+            return new WorldSnapshot(Clock.capture(world), entities, tiles, scheduled, blockEvents, deferred);
         }
     }
 
@@ -154,7 +210,7 @@ final class RewindState {
 
         static StateTag capture(EntityPlayerMP player) {
             if (!player.isEntityAlive() || player.isRiding() || player.isBeingRidden() || player.isPlayerSleeping()) {
-                throw new Boundary("timewalk.history.mount");
+                throw new Boundary(MOUNT);
             }
             // A chest's durable inventory is recorded with its tile. Workbench output and arbitrary
             // open containers can carry transient slots whose owners are not part of that snapshot.
@@ -335,6 +391,24 @@ final class RewindState {
                 ordered.add(entry);
                 indexed.add(entry);
             }
+        }
+
+        boolean matchesAfter(WorldServer world) {
+            var fields = (WorldServerAccess) world;
+            var pending = fields.getPendingTickListEntriesTreeSet();
+            var indexed = fields.getPendingTickListEntriesHashSet();
+            for (NextTickListEntry tick : added) {
+                if (!pending.contains(tick) || !indexed.contains(tick)) {
+                    return false;
+                }
+            }
+            Set<NextTickListEntry> replaced = added.isEmpty() || removed.isEmpty() ? Set.of() : new HashSet<>(added);
+            for (NextTickListEntry tick : removed) {
+                if (pending.contains(tick) || indexed.contains(tick) && !replaced.contains(tick)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         long weight() {

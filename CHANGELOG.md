@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2-alpha
+
+- Kept Rewind history through staged terrain generation and scheduled block updates in newly loaded chunks.
+- Limited the scheduled updates recorded by Rewind to loaded terrain. Rewind checks pending queues before restoring a frame.
+- Made the recorder inspect chunks without clearing their pending unload flags.
+- Enabled Rewind for vanilla mobs that keep the same riding relationship across a frame.
+
 ## 0.4.1-alpha
 
 - Kept Stop and Slow active under large batches of neighbor updates. Chunk initialization runs its own callbacks, and a full queue settles pending neighbor updates while retaining the selected rate.
