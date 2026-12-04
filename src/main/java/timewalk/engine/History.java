@@ -2,11 +2,12 @@ package timewalk.engine;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.function.Predicate;
 
 /** Complete, monotonically ordered tick records with oldest-first eviction. */
 public final class History<T> {
     public static final int MAX_FRAMES = 200;
-    static final long MAX_NANOS = Duration.ofSeconds(10).toNanos();
+    public static final long MAX_NANOS = Duration.ofSeconds(10).toNanos();
 
     private final ArrayDeque<Entry<T>> entries = new ArrayDeque<>(MAX_FRAMES);
     private long bytes;
@@ -21,7 +22,7 @@ public final class History<T> {
         }
         expire(time);
         while (entries.size() >= MAX_FRAMES || bytes > budget - weight) {
-            bytes -= entries.removeFirst().weight();
+            removeOldest();
         }
         entries.addLast(new Entry<>(frame, time, weight));
         bytes += weight;
@@ -30,8 +31,38 @@ public final class History<T> {
 
     public void expire(long now) {
         while (!entries.isEmpty() && now - entries.getFirst().time() >= MAX_NANOS) {
-            bytes -= entries.removeFirst().weight();
+            removeOldest();
         }
+    }
+
+    public boolean anyMatch(Predicate<? super T> predicate) {
+        return countNewerThanMatch(predicate) >= 0;
+    }
+
+    /** Keep only the uninterrupted suffix newer than the last unavailable frame. */
+    public boolean discardThroughNewestMatch(Predicate<? super T> predicate) {
+        int remaining = countNewerThanMatch(predicate);
+        if (remaining < 0) {
+            return false;
+        }
+        while (entries.size() > remaining) {
+            removeOldest();
+        }
+        return true;
+    }
+
+    private int countNewerThanMatch(Predicate<? super T> predicate) {
+        int newer = 0;
+        for (var iterator = entries.descendingIterator(); iterator.hasNext(); newer++) {
+            if (predicate.test(iterator.next().frame())) {
+                return newer;
+            }
+        }
+        return -1;
+    }
+
+    private void removeOldest() {
+        bytes -= entries.removeFirst().weight();
     }
 
     public T newest() {

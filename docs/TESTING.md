@@ -4,6 +4,12 @@
 
 Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget and oversized frame rejection. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
 
+## Verified in 0.4.4-alpha
+
+An actual watch click in Cleanroom 0.7.17-alpha with fifteen companion mods, including Distant Horizons 3.4.0 and Alfheim 1.6, tested six block edits and a chest transfer around queued unloads. In 0.4.3-alpha, playback stopped after 14 reversed ticks and left the edits in place. In 0.4.4-alpha, playback reversed 115 ticks, restored five block edits and the transfer, and released all six chunks. The oldest edit fell outside the available history. A chunk queued for unload during playback remained available while it was needed. A normal loaded-chunk lookup preserved the delayed unload request.
+
+A forced unload bypassed retention and left the edit in that chunk intact. Rewind still restored a newer edit in another chunk. All fifteen flight trials moved the world clock backward. The regression also verified scheduled ticks, stable mounted mobs, Stop, 0.5× Slow and 1.5× Speed Up. All ten unit tests passed.
+
 ## Verified in 0.4.3-alpha
 
 With Cleanroom 0.7.17-alpha and fifteen companion mods including Distant Horizons 3.4.0 and Alfheim 1.6, Rewind played recorded world ticks backward on all fifteen flight attempts. Two attempts ended early at a genuine unload. A separate forced unload and reload stopped playback before changing a saved block. The same build restored a chest transfer and pending ticks, preserved the riding link on a spider jockey, and passed the Stop, Slow and Speed Up rate checks. All nine unit tests passed.

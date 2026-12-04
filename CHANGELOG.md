@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4-alpha
+
+- Delay unloading chunks needed by recent Rewind frames and release them through the normal chunk queue.
+- Preserve the newest complete history when a chunk becomes unavailable outside that protection.
+- Identify the affected chunk or resource in Rewind’s debug log when playback stops early.
+
 ## 0.4.3-alpha
 
 - Fixed Rewind stopping when a still-loaded chunk finished initial terrain generation.

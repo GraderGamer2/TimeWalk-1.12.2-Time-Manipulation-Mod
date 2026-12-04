@@ -311,7 +311,7 @@ public final class TemporalServer {
         if (queue != null) {
             deferredCount -= queue.size();
         }
-        rewind.boundary("timewalk.history.topology");
+        rewind.worldUnloaded(world);
     }
 
     public boolean defer(WorldServer world, DeferredUpdate update) {

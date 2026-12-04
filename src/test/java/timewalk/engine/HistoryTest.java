@@ -41,4 +41,22 @@ class HistoryTest {
         assertFalse(history.add(4, 3, 101, 100));
         assertNull(history.newest());
     }
+
+    @Test
+    void keepsOnlyFramesAfterTheNewestLostDependency() {
+        History<String> history = new History<>();
+        history.add("missing", 0, 2, 10);
+        history.add("intermediate", 1, 2, 10);
+        history.add("missing", 2, 2, 10);
+        history.add("recent", 3, 2, 10);
+
+        assertTrue(history.anyMatch("missing"::equals));
+        assertFalse(history.discardThroughNewestMatch("unrelated"::equals));
+        assertTrue(history.discardThroughNewestMatch("missing"::equals));
+        assertFalse(history.anyMatch("missing"::equals));
+        assertEquals(1, history.size());
+        assertTrue(history.add("latest", 4, 8, 10));
+        history.removeNewest();
+        assertEquals("recent", history.newest());
+    }
 }

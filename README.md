@@ -4,7 +4,7 @@ TimeWalk is a Minecraft 1.12.2 mod for Cleanroom. It changes when the world simu
 
 ## Play
 
-Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.4.3-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
+Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.4.4-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
 
 Hold the Magic Pocket Watch in your main hand, or in your offhand with your main hand empty.
 
@@ -33,7 +33,7 @@ The host controls time in an integrated server. A dedicated server can enable le
 
 ## Alpha coverage
 
-Rewind can run in single-player with other mods installed. It restores recorded vanilla blocks, supported entities and tile inventories, scheduled ticks, world time, weather, dropped items and player inventory. Routine chunk streaming preserves history. Rewind stops at a frame that needs a chunk that has unloaded. Loaded modded mobs or block entities can prevent capture, and unsupported modded block changes reset the timeline. Vanilla mobs can rewind together when their riding relationships stay the same. Mount changes, player riding or sleeping, death, commands and incomplete history can reset the timeline. Client particles can freeze and slow. Reverse particles, reverse audio, modded storage networks and Forge-only support are development targets.
+Rewind can run in single-player with other mods installed. It restores recorded vanilla blocks, supported entities and tile inventories, scheduled ticks, world time, weather, dropped items and player inventory. TimeWalk delays unloading chunks that recent frames need. If a chunk becomes unavailable, Rewind can play the newer complete frames. Loaded modded mobs or block entities can prevent capture, and unsupported modded block changes reset the timeline. Vanilla mobs can rewind together when their riding relationships stay the same. Mount changes, player riding or sleeping, death, commands and incomplete history can reset the timeline. Client particles can freeze and slow. Reverse particles, reverse audio, modded storage networks and Forge-only support are development targets.
 
 ## Build
 

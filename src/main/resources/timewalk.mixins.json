@@ -6,6 +6,7 @@
   "refmap": "timewalk.refmap.json",
   "mixins": [
     "ChunkMixin",
+    "ChunkProviderServerMixin",
     "MinecraftServerMixin",
     "NbtLongArrayAccess",
     "EntityPlayerMPMixin",
