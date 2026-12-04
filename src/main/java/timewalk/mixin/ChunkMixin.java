@@ -17,7 +17,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import timewalk.TimeWalk;
-import timewalk.engine.TemporalMode;
 import timewalk.rewind.ChunkHistoryAccess;
 import timewalk.rewind.RewindEngine;
 
@@ -86,8 +85,7 @@ abstract class ChunkMixin implements ChunkHistoryAccess {
         var chunk = (Chunk) (Object) this;
         if (chunk.isLoaded() && chunk.getWorld() instanceof WorldServer world) {
             var state = TimeWalk.worldState(world);
-            if (state != null && state.mode() == TemporalMode.REWINDING
-                && !state.rewind().isRestoring() && !state.rewind().isPopulating()) {
+            if (state != null && state.rewind().blocksLiveWrite(world, pos)) {
                 cir.setReturnValue(null);
             }
         }

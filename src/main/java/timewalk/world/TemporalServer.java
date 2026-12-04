@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.UUID;
 
 public final class TemporalServer {
+    private static final int REWIND_SETTLE_TICKS = 8;
     private static final int QUEUE_LIMIT = 16_384;
 
     private final MinecraftServer server;
@@ -112,7 +113,7 @@ public final class TemporalServer {
             case STOPPED -> true;
             case SLOWED -> TimeWalkConfig.slow.temporalImmunity;
             case REWINDING -> TimeWalkConfig.rewind.temporalImmunity;
-            case NORMAL, ACCELERATED -> false;
+            case NORMAL, ACCELERATED, PREPARING_REWIND -> false;
         };
         return ownerExempt && (entity == owner || (mode != TemporalMode.REWINDING
             && entity.isBeingRidden() && owner.getLowestRidingEntity() == entity));
@@ -126,7 +127,7 @@ public final class TemporalServer {
     }
 
     public boolean blocksInteraction(EntityPlayerMP player) {
-        return mode == TemporalMode.REWINDING || (mode == TemporalMode.STOPPED && player != owner);
+        return mode.rewindSession() || (mode == TemporalMode.STOPPED && player != owner);
     }
 
     public void onTickStart() {
@@ -151,8 +152,22 @@ public final class TemporalServer {
         worldSteps = switch (mode) {
             case NORMAL -> 1;
             case SLOWED, ACCELERATED -> clock.advance(activeSpeed);
-            case STOPPED, REWINDING -> 0;
+            case STOPPED, PREPARING_REWIND, REWINDING -> 0;
         };
+
+        if (mode == TemporalMode.PREPARING_REWIND) {
+            boolean ready = rewind.prepareBatch();
+            if (!rewind.available()) {
+                EntityPlayerMP previousOwner = owner;
+                String reason = rewind.reason();
+                resume();
+                show(previousOwner, reason);
+            } else if (ready && realTick - activeSince >= REWIND_SETTLE_TICKS) {
+                mode = TemporalMode.REWINDING;
+                syncAll();
+            }
+            return;
+        }
 
         if (mode == TemporalMode.REWINDING && !rewind.step(owner, TimeWalkConfig.rewind.temporalImmunity)) {
             EntityPlayerMP previousOwner = owner;
@@ -176,7 +191,7 @@ public final class TemporalServer {
             }
             byWorld.forEach(TemporalNetwork::sendMotion);
         }
-        if (mode != TemporalMode.REWINDING) {
+        if (!mode.rewindSession()) {
             rewind.record();
         }
     }
@@ -233,7 +248,8 @@ public final class TemporalServer {
 
     /** Returns true when an ability starts or its active multiplier changes. */
     private boolean apply(EntityPlayerMP player, TemporalMode target, int speed) {
-        if (target == TemporalMode.NORMAL || (mode == target && activeSpeed == speed)) {
+        if (target == TemporalMode.NORMAL || (mode == target && activeSpeed == speed)
+            || (mode == TemporalMode.PREPARING_REWIND && target == TemporalMode.REWINDING)) {
             resume();
             return false;
         }
@@ -242,11 +258,11 @@ public final class TemporalServer {
             show(player, rewind.reason());
             return false;
         }
-        if (mode == TemporalMode.REWINDING) {
+        if (mode.rewindSession()) {
             rewind.end();
         }
         owner = player;
-        mode = target;
+        mode = target == TemporalMode.REWINDING ? TemporalMode.PREPARING_REWIND : target;
         activeSpeed = speed;
         worldSteps = target == TemporalMode.ACCELERATED ? 1 : 0;
         activeSince = realTick;
@@ -270,7 +286,7 @@ public final class TemporalServer {
         if (mode == TemporalMode.NORMAL) {
             return;
         }
-        if (mode == TemporalMode.REWINDING) {
+        if (mode.rewindSession()) {
             rewind.end();
         }
         mode = TemporalMode.NORMAL;
@@ -303,7 +319,7 @@ public final class TemporalServer {
         if (player == owner) {
             resume();
         }
-        rewind.boundary("timewalk.history.topology");
+        rewind.resetView();
     }
 
     public void worldUnloaded(WorldServer world) {
@@ -315,7 +331,7 @@ public final class TemporalServer {
     }
 
     public boolean defer(WorldServer world, DeferredUpdate update) {
-        if (worldStep() || applyingDeferred || mode == TemporalMode.REWINDING) {
+        if (worldStep() || applyingDeferred || mode.rewindSession()) {
             return false;
         }
         if (servicingChunks && update instanceof DeferredUpdate.Neighbor) {

@@ -9,18 +9,18 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityList;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.server.management.PlayerChunkMapEntry;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.NextTickListEntry;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
-import net.minecraftforge.common.DimensionManager;
 import timewalk.TimeWalk;
 import timewalk.config.TimeWalkConfig;
 import timewalk.engine.History;
-import timewalk.engine.TemporalMode;
 import timewalk.mixin.EntityLivingBaseAccess;
 import timewalk.mixin.WorldServerAccess;
 import timewalk.net.TemporalNetwork;
@@ -37,9 +37,8 @@ import timewalk.world.DeferredUpdate;
 import timewalk.world.TemporalServer;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -48,6 +47,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToLongFunction;
 import java.util.stream.Stream;
 
 import static timewalk.rewind.RewindState.MOUNT;
@@ -55,6 +55,8 @@ import static timewalk.rewind.RewindState.chunkKey;
 
 public final class RewindEngine {
     private static final int MAX_BLOCKS_PER_FRAME = 16_384;
+    private static final int PREPARE_FRAMES_PER_TICK = 8;
+    private static final long PREPARE_NANOS_PER_TICK = 3_000_000L;
     private static final int MAX_DELAYED_UNLOADS = 256;
     private static final int MIB = 1 << 20;
     private static final String EMPTY = "timewalk.history.empty";
@@ -65,11 +67,13 @@ public final class RewindEngine {
     private final TemporalServer state;
     private final History<Frame> history = new History<>();
     private final Map<WorldServer, Long2ObjectOpenHashMap<BlockBefore>> blocks = new IdentityHashMap<>();
-    private final Set<Chunk> arrivals = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<NextTickListEntry> initialTicks = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<Chunk, Long> delayedUnloads = new IdentityHashMap<>();
 
+    private final Long2ObjectOpenHashMap<Observation> observations = new Long2ObjectOpenHashMap<>();
+    private WorldServer observedWorld;
     private Checkpoint baseline;
+    private Preparation preparation;
     private Population population;
     private Budget streamingBudget;
     private int blockCount;
@@ -83,7 +87,7 @@ public final class RewindEngine {
     }
 
     public boolean isRecording() {
-        return baseline != null && !restoring && state.mode() != TemporalMode.REWINDING;
+        return baseline != null && !restoring && !state.mode().rewindSession();
     }
 
     public boolean isRestoring() {
@@ -106,85 +110,227 @@ public final class RewindEngine {
         return reason;
     }
 
+    private boolean isObserved(WorldServer world, BlockPos pos) {
+        return isObserved(world, chunkKey(pos));
+    }
+
+    private boolean isObserved(WorldServer world, long key) {
+        Observation observation = world == observedWorld ? observations.get(key) : null;
+        return observation != null && RewindState.loadedChunk(world, key) == observation.chunk;
+    }
+
+    public boolean blocksLiveWrite(WorldServer world, BlockPos pos) {
+        return state.mode().rewindSession() && !restoring && population == null && isObserved(world, pos);
+    }
+
     public void boundary(String key) {
         if (!restoring) {
             reason = key;
             history.clear();
             baseline = null;
+            preparation = null;
             clearFrameChanges();
         }
     }
 
-    public void chunkChanged(Chunk chunk, boolean loading) {
-        var world = (WorldServer) chunk.getWorld();
-        long key = ChunkPos.asLong(chunk.x, chunk.z);
-        if (world.getChunkProvider().loadedChunks.get(key) != chunk) {
+    public void chunkSent(PlayerChunkMapEntry entry) {
+        Chunk chunk = entry.getChunk();
+        if (chunk == null) {
             return;
         }
-        if (!loading) {
-            delayedUnloads.remove(chunk);
-            boolean includePlayer = !TimeWalkConfig.rewind.temporalImmunity;
-            if (history.discardThroughNewestMatch(frame -> frame.needsChunk(world, key, includePlayer)) && !available()) {
-                reason = CHUNK_UNLOADED;
+        if (closed || state.mode().rewindSession() || chunk.getWorld() != observedWorld) {
+            return;
+        }
+        EntityPlayerMP player = solePlayer();
+        if (player != null && entry.containsPlayer(player)) {
+            observe(chunk, System.nanoTime());
+        }
+    }
+
+    private void refreshView(EntityPlayerMP player, long now) {
+        WorldServer world = player.getServerWorld();
+        if (world != observedWorld) {
+            resetView();
+            observedWorld = world;
+        }
+        var map = world.getPlayerChunkMap();
+        int centerX = MathHelper.floor(player.posX) >> 4;
+        int centerZ = MathHelper.floor(player.posZ) >> 4;
+        int view = state.server().getPlayerList().getViewDistance();
+        for (int x = centerX - view; x <= centerX + view; x++) {
+            for (int z = centerZ - view; z <= centerZ + view; z++) {
+                var entry = map.getEntry(x, z);
+                if (entry != null && entry.isSentToPlayers() && entry.containsPlayer(player)) {
+                    observe(entry.getChunk(), now);
+                }
             }
         }
+        observe(RewindState.loadedChunk(world, ChunkPos.asLong(centerX, centerZ)), now);
+        for (var iterator = observations.long2ObjectEntrySet().fastIterator(); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            Observation observation = entry.getValue();
+            if (now - observation.lastSeen >= History.MAX_NANOS) {
+                forgetChunk(observation.chunk, entry.getLongKey(), false);
+                iterator.remove();
+            }
+        }
+    }
+
+    private void observe(Chunk chunk, long now) {
+        if (closed || chunk == null || !chunk.isLoaded()) {
+            return;
+        }
+        var world = (WorldServer) chunk.getWorld();
+        long key = ChunkPos.asLong(chunk.x, chunk.z);
+        Observation previous = observations.get(key);
+        if (previous != null && previous.chunk == chunk) {
+            previous.lastSeen = now;
+            return;
+        }
+        if (previous != null) {
+            forgetChunk(previous.chunk, key, true);
+        }
+        observations.put(key, new Observation(chunk, now));
         if (!isRecording()) {
             return;
         }
-        WorldSnapshot previous = baseline.worlds().get(world);
-        if (previous == null) {
-            boundary(TOPOLOGY);
-            return;
-        }
+        WorldSnapshot before = baseline.worlds().get(world);
         try {
             reserveStreamingChange();
-            if (loading) {
-                arrivals.add(chunk);
-                for (NextTickListEntry tick : pendingTicks(world)) {
-                    if (chunkKey(tick.position) == key) {
-                        rememberInitialTick(tick);
-                    }
-                }
-            } else {
-                arrivals.remove(chunk);
-                removeDepartingTicks(world, previous.scheduled(), key);
-            }
-            // Register stored resources at arrival and remove unchanged resources on departure.
-            // A change in a departing chunk cannot be rolled back with the other side of a transfer.
+            // The chunk's pre-existing resources become the initial state when the
+            // first packet is sent. Loading them was not a gameplay action.
             for (var section : chunk.getEntityLists()) {
                 for (Entity entity : section) {
-                    if (!RewindState.records(entity)) {
-                        continue;
-                    }
-                    UUID id = entity.getUniqueID();
-                    StateTag tag = RewindState.entityTag(entity);
-                    streamingBudget.retain(tag.weight());
-                    if (loading) {
-                        previous.entities().putIfAbsent(id, tag);
-                    } else if (!tag.equals(previous.entities().remove(id))) {
-                        throw new Boundary(CHUNK_CHANGED);
+                    if (RewindState.records(entity) && !before.entities().containsKey(entity.getUniqueID())) {
+                        StateTag tag = RewindState.entityTag(entity);
+                        streamingBudget.retain(tag.weight());
+                        before.entities().putIfAbsent(entity.getUniqueID(), tag);
                     }
                 }
             }
             for (TileEntity tile : chunk.getTileEntityMap().values()) {
-                if (tile.isInvalid()) {
-                    continue;
-                }
-                long pos = tile.getPos().toLong();
-                StateTag tag = RewindState.tileTag(tile);
-                streamingBudget.retain(tag.weight());
-                if (loading) {
-                    previous.tiles().putIfAbsent(pos, tag);
-                } else if (!tag.equals(previous.tiles().remove(pos))) {
-                    throw new Boundary(CHUNK_CHANGED);
+                if (!tile.isInvalid()) {
+                    StateTag tag = RewindState.tileTag(tile);
+                    streamingBudget.retain(tag.weight());
+                    before.tiles().put(tile.getPos().toLong(), tag);
                 }
             }
+            for (NextTickListEntry tick : pendingTicks(world)) {
+                if (chunkKey(tick.position) == key) {
+                    rememberInitialTick(tick);
+                }
+            }
+            before.blockEvents().addAll(BlockEvents.copy(world).stream()
+                .filter(event -> chunkKey(event.getPosition()) == key).toList());
+            before.deferred().addAll(state.deferred(world).stream()
+                .filter(update -> RewindState.updateChunk(world, update) == key).toList());
         } catch (Boundary invalid) {
             boundary(invalid.key);
         } catch (RuntimeException failure) {
             close();
-            TimeWalk.LOG.error("TimeWalk disabled rewind after chunk state capture failed", failure);
+            TimeWalk.LOG.error("TimeWalk disabled rewind after visible chunk state capture failed", failure);
         }
+    }
+
+    public void chunkUnloaded(Chunk chunk) {
+        if (chunk.getWorld() != observedWorld) {
+            return;
+        }
+        long key = ChunkPos.asLong(chunk.x, chunk.z);
+        Observation observation = observations.get(key);
+        if (observation != null && observation.chunk == chunk) {
+            observations.remove(key);
+            forgetChunk(chunk, key, true);
+        }
+    }
+
+    private void forgetChunk(Chunk chunk, long key, boolean unloaded) {
+        WorldServer world = (WorldServer) chunk.getWorld();
+        delayedUnloads.remove(chunk);
+        boolean includePlayer = !TimeWalkConfig.rewind.temporalImmunity;
+        if (history.discardThroughNewestMatch(frame -> frame.needsChunk(world, key, includePlayer)) && !available()) {
+            reason = CHUNK_UNLOADED;
+        }
+        if (!isRecording()) {
+            return;
+        }
+        WorldSnapshot before = baseline.worlds().get(world);
+        var dirty = blocks.get(world);
+        if (unloaded) {
+            try {
+                if (dirty != null && dirty.keySet().longStream().anyMatch(pos -> chunkKey(BlockPos.fromLong(pos)) == key)
+                    || !canForgetChunk(chunk, before, key)) {
+                    throw new Boundary(CHUNK_CHANGED);
+                }
+            } catch (Boundary invalid) {
+                boundary(invalid.key);
+                return;
+            } catch (RuntimeException failure) {
+                close();
+                TimeWalk.LOG.error("TimeWalk disabled rewind after observed chunk unload failed", failure);
+                return;
+            }
+            TimeWalk.LOG.debug("Rewind released observed chunk {},{} in dimension {}", chunk.x, chunk.z,
+                world.provider.getDimension());
+        }
+        if (dirty != null) {
+            dirty.keySet().removeIf((long pos) -> chunkKey(BlockPos.fromLong(pos)) == key);
+        }
+        before.entities().values().removeIf(tag -> chunkKey(entityPosition(tag)) == key);
+        before.tiles().keySet().removeIf((long pos) -> chunkKey(BlockPos.fromLong(pos)) == key);
+        before.scheduled().removeIf(tick -> chunkKey(tick.position) == key);
+        before.blockEvents().removeIf(event -> chunkKey(event.getPosition()) == key);
+        before.deferred().removeIf(update -> RewindState.updateChunk(world, update) == key);
+    }
+
+    private boolean canForgetChunk(Chunk chunk, WorldSnapshot before, long key) {
+        Set<UUID> found = new HashSet<>();
+        for (var section : chunk.getEntityLists()) {
+            for (Entity entity : section) {
+                if (RewindState.records(entity)) {
+                    UUID id = entity.getUniqueID();
+                    found.add(id);
+                    if (!RewindState.entityTag(entity).equals(before.entities().get(id))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        for (var entry : before.entities().entrySet()) {
+            if (chunkKey(entityPosition(entry.getValue())) == key && !found.contains(entry.getKey())) {
+                return false;
+            }
+        }
+        for (TileEntity tile : chunk.getTileEntityMap().values()) {
+            if (!tile.isInvalid() && !RewindState.tileTag(tile).equals(before.tiles().get(tile.getPos().toLong()))) {
+                return false;
+            }
+        }
+        for (long pos : before.tiles().keySet()) {
+            BlockPos block = BlockPos.fromLong(pos);
+            if (chunkKey(block) == key && !chunk.getTileEntityMap().containsKey(block)) {
+                return false;
+            }
+        }
+        Set<NextTickListEntry> expected = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (NextTickListEntry tick : before.scheduled()) {
+            if (chunkKey(tick.position) == key) {
+                expected.add(tick);
+            }
+        }
+        for (NextTickListEntry tick : pendingTicks((WorldServer) chunk.getWorld())) {
+            if (chunkKey(tick.position) == key && !expected.remove(tick) && !initialTicks.contains(tick)) {
+                return false;
+            }
+        }
+        return expected.isEmpty();
+    }
+
+    public void resetView() {
+        boundary(TOPOLOGY);
+        observedWorld = null;
+        observations.clear();
+        delayedUnloads.clear();
     }
 
     public void refreshChunkUnloads(WorldServer world, Set<Long> pending) {
@@ -215,7 +361,7 @@ public final class RewindEngine {
     }
 
     public boolean delayChunkUnload(WorldServer world, Chunk chunk) {
-        if (!available()) {
+        if (!available() || world != observedWorld || !observations.containsKey(ChunkPos.asLong(chunk.x, chunk.z))) {
             return false;
         }
         Long since = delayedUnloads.get(chunk);
@@ -223,7 +369,7 @@ public final class RewindEngine {
             return false;
         }
         long now = System.nanoTime();
-        if (state.mode() != TemporalMode.REWINDING) {
+        if (!state.mode().rewindSession()) {
             history.expire(now);
             if (since != null && now - since >= History.MAX_NANOS) {
                 return false;
@@ -241,39 +387,18 @@ public final class RewindEngine {
     }
 
     public void worldUnloaded(WorldServer world) {
-        delayedUnloads.keySet().removeIf(chunk -> chunk.getWorld() == world);
-        boundary(TOPOLOGY);
-    }
-
-    private void removeDepartingTicks(WorldServer world, List<NextTickListEntry> scheduled, long key) {
-        // A departing chunk can keep unchanged updates in the save file. Preserve those
-        // updates and end the history window if a real queue change cannot be restored.
-        Set<NextTickListEntry> tracked = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (NextTickListEntry tick : scheduled) {
-            if (chunkKey(tick.position) == key) {
-                tracked.add(tick);
-            }
+        if (world == observedWorld) {
+            resetView();
         }
-        for (NextTickListEntry tick : pendingTicks(world)) {
-            if (chunkKey(tick.position) == key && !tracked.remove(tick) && !initialTicks.contains(tick)) {
-                throw new Boundary(CHUNK_CHANGED);
-            }
-        }
-        if (!tracked.isEmpty()) {
-            throw new Boundary(CHUNK_CHANGED);
-        }
-        scheduled.removeIf(tick -> chunkKey(tick.position) == key);
     }
 
     public void populateChunk(Chunk chunk, Runnable populate) {
-        if (chunk.isTerrainPopulated() || !isRecording() && state.mode() != TemporalMode.REWINDING) {
+        if (chunk.isTerrainPopulated() || chunk.getWorld() != observedWorld
+            || !isRecording() && !state.mode().rewindSession()) {
             state.serviceChunks(populate);
             return;
         }
         var world = (WorldServer) chunk.getWorld();
-        if (isRecording()) {
-            arrivals.add(chunk);
-        }
         Population previous = population;
         if (previous != null && previous.world == world) {
             state.serviceChunks(populate);
@@ -282,8 +407,12 @@ public final class RewindEngine {
         Population work = new Population(world);
         try {
             reserveStreamingChange();
-            streamingBudget.retain(48L * pendingTicks(world).size());
-            work.ticksBefore.addAll(pendingTicks(world));
+            for (NextTickListEntry tick : pendingTicks(world)) {
+                if (isObserved(world, tick.position)) {
+                    streamingBudget.retain(48);
+                    work.ticksBefore.add(tick);
+                }
+            }
         } catch (Boundary invalid) {
             boundary(invalid.key);
             work.tracking = false;
@@ -309,7 +438,7 @@ public final class RewindEngine {
         WorldSnapshot old = isRecording() ? baseline.worlds().get(work.world) : null;
         Set<NextTickListEntry> added = new HashSet<>();
         for (NextTickListEntry tick : scheduled) {
-            if (!work.ticksBefore.contains(tick)) {
+            if (isObserved(work.world, tick.position) && !work.ticksBefore.contains(tick)) {
                 work.positions.add(tick.position.toLong());
                 if (old != null) {
                     rememberInitialTick(tick);
@@ -363,6 +492,9 @@ public final class RewindEngine {
 
     public void blockChanged(Chunk chunk, BlockPos pos, IBlockState oldState, IBlockState newState) {
         var world = (WorldServer) chunk.getWorld();
+        if (!isObserved(world, pos)) {
+            return;
+        }
         if (population != null && population.world == world) {
             trackTerrainWrite(world, pos, oldState, newState);
             return;
@@ -370,7 +502,7 @@ public final class RewindEngine {
         if (!isRecording()) {
             return;
         }
-        if (state.isServicingChunks() && (arrivals.contains(chunk) || !chunk.isTerrainPopulated())) {
+        if (state.isServicingChunks() && !chunk.isTerrainPopulated()) {
             return;
         }
         if (!RewindState.isVanilla(oldState.getBlock().getRegistryName())
@@ -435,17 +567,23 @@ public final class RewindEngine {
         EntityPlayerMP player = solePlayer();
         if (player == null) {
             if (baseline != null || available()) {
-                boundary("timewalk.history.session");
+                resetView();
+                reason = "timewalk.history.session";
             }
             return;
         }
         long budget = (long) TimeWalkConfig.rewind.historyMiB * MIB;
         try {
-            Checkpoint next = Checkpoint.capture(state, worlds(), player, new Budget(budget / 8));
+            refreshView(player, now);
+            if (closed) {
+                return;
+            }
+            Checkpoint next = Checkpoint.capture(state, player, key -> isObserved(observedWorld, key), new Budget(budget / 8));
             if (append && baseline != null) {
                 if (next.player() != baseline.player() || !next.worlds().keySet().equals(baseline.worlds().keySet())) {
                     boundary(TOPOLOGY);
                 } else {
+                    reconcileEntityScope(observedWorld, baseline.worlds().get(observedWorld), next.worlds().get(observedWorld));
                     Frame frame = Frame.between(baseline, next, blocks, initialTicks);
                     if (history.add(frame, now, frame.weight(), budget * 3 / 4)) {
                         reason = EMPTY;
@@ -491,6 +629,41 @@ public final class RewindEngine {
             return false;
         }
         baseline = null;
+        preparation = new Preparation(history.newestFirst());
+        return true;
+    }
+
+    public boolean prepareBatch() {
+        Preparation work = preparation;
+        if (work == null) {
+            return true;
+        }
+        int limit = Math.min(history.size(), work.checked + PREPARE_FRAMES_PER_TICK);
+        long deadline = System.nanoTime() + PREPARE_NANOS_PER_TICK;
+        try {
+            while (work.checked < limit) {
+                for (WorldDelta delta : work.frames.get(work.checked).worlds()) {
+                    validateChunks(delta);
+                    work.projection.rewind(delta);
+                }
+                work.checked++;
+                if (System.nanoTime() - deadline >= 0) {
+                    break;
+                }
+            }
+        } catch (Boundary invalid) {
+            history.keepNewest(work.checked);
+            reason = invalid.key;
+        } catch (RuntimeException failure) {
+            close();
+            TimeWalk.LOG.error("TimeWalk disabled rewind after preparation failed", failure);
+            return true;
+        }
+        if (work.checked < history.size()) {
+            return false;
+        }
+        preparation = null;
+        TimeWalk.LOG.debug("Rewind prepared {} complete frames ({})", history.size(), reason);
         return true;
     }
 
@@ -541,6 +714,7 @@ public final class RewindEngine {
     }
 
     public void end() {
+        preparation = null;
         baseline = null;
         clearFrameChanges();
         record(System.nanoTime(), false);
@@ -548,7 +722,8 @@ public final class RewindEngine {
 
     public void close() {
         closed = true;
-        boundary("timewalk.history.unsupported");
+        resetView();
+        reason = "timewalk.history.unsupported";
     }
 
     private EntityPlayerMP solePlayer() {
@@ -556,16 +731,28 @@ public final class RewindEngine {
         return state.server().isDedicatedServer() || players.size() != 1 ? null : players.getFirst();
     }
 
-    private List<WorldServer> worlds() {
-        return Arrays.stream(DimensionManager.getWorlds())
-            .filter(world -> world.getMinecraftServer() == state.server())
-            .sorted(Comparator.comparingInt(world -> world.provider.getDimension())).toList();
+    private void reconcileEntityScope(WorldServer world, WorldSnapshot before, WorldSnapshot after) {
+        Set<UUID> leaving = new HashSet<>();
+        for (UUID id : before.entities().keySet()) {
+            if (!after.entities().containsKey(id) && after.loadedEntities().contains(id)) {
+                leaving.add(id);
+            }
+        }
+        if (!leaving.isEmpty()) {
+            history.discardThroughNewestMatch(frame -> frame.worlds().stream()
+                .anyMatch(delta -> delta.world() == world && leaving.stream().anyMatch(delta.entities()::containsKey)));
+            before.entities().keySet().removeAll(leaving);
+        }
+        after.entities().forEach((id, tag) -> {
+            if (before.loadedEntities().contains(id)) {
+                before.entities().putIfAbsent(id, tag);
+            }
+        });
     }
 
     private void clearFrameChanges() {
         blocks.clear();
         blockCount = 0;
-        arrivals.clear();
         initialTicks.clear();
         streamingBudget = null;
     }
@@ -574,7 +761,7 @@ public final class RewindEngine {
         if (solePlayer() != player || player.openContainer != player.inventoryContainer) {
             throw new Boundary(TOPOLOGY);
         }
-        if (!worlds().equals(frame.worlds().stream().map(WorldDelta::world).toList())) {
+        if (player.getServerWorld() != frame.playerWorld()) {
             throw new Boundary(TOPOLOGY);
         }
         Map<WorldDelta, Map<UUID, Entity>> created = new IdentityHashMap<>();
@@ -584,15 +771,7 @@ public final class RewindEngine {
             if (world == player.world) {
                 playerWorld = delta;
             }
-            for (var dependency : delta.chunks().long2ObjectEntrySet()) {
-                long key = dependency.getLongKey();
-                Chunk chunk = RewindState.loadedChunk(world, key);
-                if (chunk == null || ((ChunkHistoryAccess) chunk).timewalk$historyIdentity() != dependency.getValue()) {
-                    TimeWalk.LOG.debug("Rewind needs unavailable chunk {},{} in dimension {}", (int) key,
-                        (int) (key >>> 32), world.provider.getDimension());
-                    throw new Boundary(CHUNK_UNLOADED);
-                }
-            }
+            validateChunks(delta);
             for (var entry : delta.blocks().long2ObjectEntrySet()) {
                 BlockPos pos = BlockPos.fromLong(entry.getLongKey());
                 if (reverse && !entry.getValue().after().equals(requireChunk(world, chunkKey(pos)).getBlockState(pos))) {
@@ -648,6 +827,19 @@ public final class RewindEngine {
             : new Destination(target.getDouble("x"), target.getDouble("y"), target.getDouble("z"));
         Destination safe = findLanding(player, playerWorld, preferred, reverse);
         return new Plan(created, safe);
+    }
+
+    private static void validateChunks(WorldDelta delta) {
+        WorldServer world = delta.world();
+        for (var dependency : delta.chunks().long2ObjectEntrySet()) {
+            long key = dependency.getLongKey();
+            Chunk chunk = RewindState.loadedChunk(world, key);
+            if (chunk == null || ((ChunkHistoryAccess) chunk).timewalk$historyIdentity() != dependency.getValue()) {
+                TimeWalk.LOG.debug("Rewind needs unavailable chunk {},{} in dimension {}", (int) key,
+                    (int) (key >>> 32), world.provider.getDimension());
+                throw new Boundary(CHUNK_UNLOADED);
+            }
+        }
     }
 
     private static Boundary changedState(WorldServer world, String resource, Object key) {
@@ -710,18 +902,25 @@ public final class RewindEngine {
                     entity.readFromNBT(tag.data().copy());
                     world.updateEntityWithOptionalForce(entity, false);
                 }
-                entity.ticksExisted = tag.data().getInteger("TimeWalkTicks");
+                var data = tag.data();
+                // Vanilla normalizes yaw and pitch on an NBT read. Keep the exact
+                // recorded angles so another rewind can cross the same frame.
+                var rotation = data.getTagList("Rotation", 5);
+                entity.rotationYaw = rotation.getFloatAt(0);
+                entity.rotationPitch = rotation.getFloatAt(1);
+                entity.ticksExisted = data.getInteger("TimeWalkTicks");
+                RewindState.restoreBurningFlag(entity, data);
                 if (entity instanceof EntityLivingBase living) {
-                    ((EntityLivingBaseAccess) living).timewalk$setHandledDeath(tag.data().getBoolean("TimeWalkHandledDeath"));
+                    ((EntityLivingBaseAccess) living).timewalk$setHandledDeath(data.getBoolean("TimeWalkHandledDeath"));
                 }
                 poses.add(new TemporalNetwork.Pose(entity));
             }
             delta.scheduled().apply(world, reverse);
             if (delta.blockEvents().differs()) {
-                BlockEvents.replace(world, delta.blockEvents().side(reverse));
+                BlockEvents.replace(world, delta.blockEvents().replace(BlockEvents.copy(world), reverse));
             }
             if (delta.deferred().differs()) {
-                state.setDeferred(world, delta.deferred().side(reverse));
+                state.setDeferred(world, delta.deferred().replace(state.deferred(world), reverse));
             }
             delta.clock().side(reverse).apply(world);
             TemporalNetwork.sendMotion(world, poses);
@@ -771,6 +970,120 @@ public final class RewindEngine {
 
     private record Plan(Map<WorldDelta, Map<UUID, Entity>> created, Destination destination) {}
 
+    private final class Preparation {
+        final List<Frame> frames;
+        final Projection projection = new Projection();
+        int checked;
+
+        Preparation(List<Frame> frames) {
+            this.frames = frames;
+        }
+    }
+
+    /** Validates consecutive frames without mutating the live world. One dimension is recorded at a time. */
+    private final class Projection {
+        private final Long2ObjectOpenHashMap<IBlockState> blocks = new Long2ObjectOpenHashMap<>();
+        private final Long2ObjectOpenHashMap<StateTag> tiles = new Long2ObjectOpenHashMap<>();
+        private final Map<UUID, StateTag> entities = new HashMap<>();
+        private Map<NextTickListEntry, NextTickListEntry> ticks;
+        private List<BlockEventData> blockEvents;
+        private List<DeferredUpdate> deferred;
+
+        void rewind(WorldDelta delta) {
+            WorldServer world = delta.world();
+            for (var entry : delta.blocks().long2ObjectEntrySet()) {
+                long key = entry.getLongKey();
+                BlockPos pos = BlockPos.fromLong(key);
+                IBlockState actual = blocks.get(key);
+                if (actual == null) {
+                    actual = requireChunk(world, chunkKey(pos)).getBlockState(pos);
+                }
+                if (!entry.getValue().after().equals(actual)) {
+                    throw changedState(world, "block", pos);
+                }
+                blocks.put(key, entry.getValue().before());
+            }
+            for (var entry : delta.tiles().long2ObjectEntrySet()) {
+                long key = entry.getLongKey();
+                BlockPos pos = BlockPos.fromLong(key);
+                StateTag actual = tiles.containsKey(key) ? tiles.get(key) : tileAt(world, pos);
+                if (!Objects.equals(entry.getValue().after(), actual)) {
+                    throw changedState(world, "block entity", pos);
+                }
+                tiles.put(key, entry.getValue().before());
+            }
+            for (var entry : delta.entities().entrySet()) {
+                UUID id = entry.getKey();
+                Entity live = entities.containsKey(id) ? null : world.getEntityFromUuid(id);
+                StateTag actual = live == null || live.isDead ? entities.get(id) : RewindState.entityTag(live);
+                StateTag expected = entry.getValue().after();
+                if (!Objects.equals(expected, actual)) {
+                    if (TimeWalk.LOG.isDebugEnabled()) {
+                        logEntityDifference(id, expected, actual);
+                    }
+                    throw changedState(world, "entity", id);
+                }
+                entities.put(id, entry.getValue().before());
+            }
+            rewindTicks(delta);
+            if (delta.blockEvents().differs()) {
+                if (blockEvents == null) {
+                    blockEvents = BlockEvents.copy(world);
+                }
+                if (!delta.blockEvents().matchesAfter(blockEvents)) {
+                    throw changedState(world, "block events", "queue");
+                }
+                blockEvents = delta.blockEvents().replace(blockEvents, true);
+            }
+            if (delta.deferred().differs()) {
+                if (deferred == null) {
+                    deferred = state.deferred(world);
+                }
+                if (!delta.deferred().matchesAfter(deferred)) {
+                    throw changedState(world, "deferred updates", "queue");
+                }
+                deferred = delta.deferred().replace(deferred, true);
+            }
+        }
+
+        private static void logEntityDifference(UUID id, StateTag expected, StateTag actual) {
+            if (expected == null || actual == null) {
+                TimeWalk.LOG.debug("Rewind entity {} expected presence={} actual presence={}", id, expected != null, actual != null);
+                return;
+            }
+            Set<String> keys = new HashSet<>(expected.data().getKeySet());
+            keys.addAll(actual.data().getKeySet());
+            keys.removeIf(key -> Objects.equals(expected.data().getTag(key), actual.data().getTag(key)));
+            TimeWalk.LOG.debug("Rewind entity {} ({}) differs in fields {}", id, expected.data().getString("id"), keys);
+        }
+
+        private void rewindTicks(WorldDelta delta) {
+            ScheduledDelta scheduled = delta.scheduled();
+            if (scheduled.added().isEmpty() && scheduled.removed().isEmpty()) {
+                return;
+            }
+            WorldServer world = delta.world();
+            if (ticks == null) {
+                ticks = new HashMap<>();
+                for (NextTickListEntry tick : pendingTicks(world)) {
+                    if (isObserved(world, tick.position)) {
+                        ticks.put(tick, tick);
+                    }
+                }
+            }
+            for (NextTickListEntry tick : scheduled.added()) {
+                if (ticks.remove(tick) != tick) {
+                    throw changedState(world, "scheduled update", tick.position);
+                }
+            }
+            for (NextTickListEntry tick : scheduled.removed()) {
+                if (ticks.putIfAbsent(tick, tick) != null) {
+                    throw changedState(world, "scheduled update", tick.position);
+                }
+            }
+        }
+    }
+
     private static final class Population {
         final WorldServer world;
         final Set<NextTickListEntry> ticksBefore = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -783,15 +1096,59 @@ public final class RewindEngine {
         }
     }
 
+    private static final class Observation {
+        final Chunk chunk;
+        long lastSeen;
+
+        Observation(Chunk chunk, long lastSeen) {
+            this.chunk = chunk;
+            this.lastSeen = lastSeen;
+        }
+    }
+
     private record BlockBefore(IBlockState state, Object terrain) {}
 
     private record Change<T>(T before, T after) {
         T side(boolean reverse) {
             return reverse ? before : after;
         }
+    }
+
+    private record QueueChange<T>(List<T> before, List<T> after, LongSet positions, ToLongFunction<T> positionOf) {
+        static <T> QueueChange<T> between(List<T> before, List<T> after, ToLongFunction<T> positionOf) {
+            var positions = new LongOpenHashSet();
+            if (before.equals(after)) {
+                return new QueueChange<>(List.of(), List.of(), positions, positionOf);
+            }
+            Stream.concat(before.stream(), after.stream()).forEach(update -> positions.add(positionOf.applyAsLong(update)));
+            return new QueueChange<>(List.copyOf(before), List.copyOf(after), positions, positionOf);
+        }
 
         boolean differs() {
-            return !Objects.equals(before, after);
+            return !positions.isEmpty();
+        }
+
+        boolean matchesAfter(List<T> current) {
+            return !differs() || after.equals(current.stream().filter(this::contains).toList());
+        }
+
+        List<T> replace(List<T> current, boolean reverse) {
+            List<T> target = reverse ? before : after;
+            List<T> result = new ArrayList<>(current.size() + target.size());
+            int insertion = -1;
+            for (T update : current) {
+                if (!contains(update)) {
+                    result.add(update);
+                } else if (insertion < 0) {
+                    insertion = result.size();
+                }
+            }
+            result.addAll(insertion < 0 ? result.size() : insertion, target);
+            return result;
+        }
+
+        private boolean contains(T update) {
+            return positions.contains(positionOf.applyAsLong(update));
         }
     }
 
@@ -827,8 +1184,8 @@ public final class RewindEngine {
     private record WorldDelta(WorldServer world, Long2ObjectOpenHashMap<Object> chunks, Change<RewindState.Clock> clock,
                               Long2ObjectOpenHashMap<Change<IBlockState>> blocks,
                               Map<UUID, Change<StateTag>> entities, Long2ObjectOpenHashMap<Change<StateTag>> tiles,
-                              ScheduledDelta scheduled, Change<List<BlockEventData>> blockEvents,
-                              Change<List<DeferredUpdate>> deferred) {
+                              ScheduledDelta scheduled, QueueChange<BlockEventData> blockEvents,
+                              QueueChange<DeferredUpdate> deferred) {
         static WorldDelta between(WorldServer world, WorldSnapshot before, WorldSnapshot after,
                                   Long2ObjectOpenHashMap<BlockBefore> dirtyBlocks,
                                   Set<NextTickListEntry> initialTicks) {
@@ -888,8 +1245,9 @@ public final class RewindEngine {
                 }
             }
             var scheduled = ScheduledDelta.between(before.scheduled(), after.scheduled(), initialTicks);
-            var events = new Change<>(before.blockEvents(), after.blockEvents());
-            var deferred = new Change<>(before.deferred(), after.deferred());
+            var events = QueueChange.between(before.blockEvents(), after.blockEvents(), event -> event.getPosition().toLong());
+            var deferred = QueueChange.between(before.deferred(), after.deferred(), update ->
+                update instanceof DeferredUpdate.Neighbor neighbor ? neighbor.position().toLong() : Long.MIN_VALUE);
             Stream.concat(scheduled.removed().stream(), scheduled.added().stream()).forEach(tick ->
                 rememberChunk(world, chunks, chunkKey(tick.position)));
             if (events.differs()) {
@@ -915,8 +1273,8 @@ public final class RewindEngine {
 
         boolean queuesMatch(WorldServer world, TemporalServer state) {
             return scheduled.matchesAfter(world)
-                && (!blockEvents.differs() || blockEvents.after().equals(BlockEvents.copy(world)))
-                && (!deferred.differs() || deferred.after().equals(state.deferred(world)));
+                && (!blockEvents.differs() || blockEvents.matchesAfter(BlockEvents.copy(world)))
+                && (!deferred.differs() || deferred.matchesAfter(state.deferred(world)));
         }
 
         boolean touchesTerrain(LongSet positions) {

@@ -29,8 +29,10 @@ import net.minecraft.world.NextTickListEntry;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.storage.WorldInfo;
-import timewalk.mixin.NbtLongArrayAccess;
+import timewalk.mixin.DerivedWorldInfoAccess;
+import timewalk.mixin.EntityFireAccess;
 import timewalk.mixin.EntityLivingBaseAccess;
+import timewalk.mixin.NbtLongArrayAccess;
 import timewalk.mixin.WorldAccess;
 import timewalk.mixin.WorldServerAccess;
 import timewalk.world.DeferredUpdate;
@@ -45,8 +47,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongPredicate;
 
 final class RewindState {
+    private static final int BURNING_FLAG = 0;
     static final String MODDED_BLOCK = "timewalk.history.modded_block";
     static final String MOUNT = "timewalk.history.mount";
     static final int MAX_ENTITIES = 2048;
@@ -73,6 +77,14 @@ final class RewindState {
         return ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
+    static long updateChunk(WorldServer world, DeferredUpdate update) {
+        if (update instanceof DeferredUpdate.Neighbor neighbor) {
+            return chunkKey(neighbor.position());
+        }
+        Entity target = world.getEntityFromUuid(((DeferredUpdate.Attack) update).target());
+        return target == null ? Long.MIN_VALUE : chunkKey(target.getPosition());
+    }
+
     static StateTag entityTag(Entity entity) {
         ResourceLocation id = EntityList.getKey(entity);
         if (!isVanilla(id)) {
@@ -83,10 +95,15 @@ final class RewindState {
         nbt.removeTag("Passengers");
         nbt.setString("id", id.toString());
         nbt.setInteger("TimeWalkTicks", entity.ticksExisted);
+        nbt.setBoolean("TimeWalkBurning", ((EntityFireAccess) entity).timewalk$getFlag(BURNING_FLAG));
         if (entity instanceof EntityLivingBase living) {
             nbt.setBoolean("TimeWalkHandledDeath", ((EntityLivingBaseAccess) living).timewalk$hasHandledDeath());
         }
         return new StateTag(nbt, Mounts.capture(entity));
+    }
+
+    static void restoreBurningFlag(Entity entity, NBTTagCompound data) {
+        ((EntityFireAccess) entity).timewalk$setFlag(BURNING_FLAG, data.getBoolean("TimeWalkBurning"));
     }
 
     static StateTag tileTag(TileEntity tile) {
@@ -129,32 +146,37 @@ final class RewindState {
     }
 
     record Checkpoint(Map<WorldServer, WorldSnapshot> worlds, EntityPlayerMP player, StateTag playerTag) {
-        static Checkpoint capture(TemporalServer state, List<WorldServer> worlds, EntityPlayerMP player, Budget budget) {
-            Map<WorldServer, WorldSnapshot> snapshots = new LinkedHashMap<>();
-            for (WorldServer world : worlds) {
-                snapshots.put(world, WorldSnapshot.capture(state, world, budget));
-            }
+        static Checkpoint capture(TemporalServer state, EntityPlayerMP player, LongPredicate visible, Budget budget) {
+            WorldServer world = player.getServerWorld();
+            WorldSnapshot snapshot = WorldSnapshot.capture(state, world, visible, budget);
             StateTag playerTag = PlayerSnapshot.capture(player);
             budget.retain(playerTag.weight());
-            return new Checkpoint(snapshots, player, playerTag);
+            return new Checkpoint(Map.of(world, snapshot), player, playerTag);
         }
     }
 
-    record WorldSnapshot(Clock clock, Map<UUID, StateTag> entities, Long2ObjectOpenHashMap<StateTag> tiles,
+    record WorldSnapshot(Clock clock, Map<UUID, StateTag> entities, Set<UUID> loadedEntities,
+                         Long2ObjectOpenHashMap<StateTag> tiles,
                          List<NextTickListEntry> scheduled, List<BlockEventData> blockEvents,
                          List<DeferredUpdate> deferred) {
-        static WorldSnapshot capture(TemporalServer state, WorldServer world, Budget budget) {
-            if (!((WorldAccess) world).getWeatherEffects().isEmpty()) {
+        static WorldSnapshot capture(TemporalServer state, WorldServer world, LongPredicate visible, Budget budget) {
+            if (((WorldAccess) world).getWeatherEffects().stream().anyMatch(entity -> visible.test(chunkKey(entity.getPosition())))) {
                 throw new Boundary("timewalk.history.unsupported");
             }
-            if (world.loadedEntityList.size() > MAX_ENTITIES || world.loadedTileEntityList.size() > MAX_TILES) {
-                throw new Boundary("timewalk.history.budget");
-            }
             Map<UUID, StateTag> entities = new LinkedHashMap<>();
+            Set<UUID> loadedEntities = new HashSet<>();
             for (Entity entity : world.loadedEntityList) {
-                if (!records(entity) || loadedChunk(world, ChunkPos.asLong(
-                    MathHelper.floor(entity.posX) >> 4, MathHelper.floor(entity.posZ) >> 4)) == null) {
+                if (!records(entity)) {
                     continue;
+                }
+                if (loadedEntities.add(entity.getUniqueID())) {
+                    budget.retain(48);
+                }
+                if (!visible.test(ChunkPos.asLong(MathHelper.floor(entity.posX) >> 4, MathHelper.floor(entity.posZ) >> 4))) {
+                    continue;
+                }
+                if (entities.size() >= MAX_ENTITIES) {
+                    throw new Boundary("timewalk.history.budget");
                 }
                 StateTag tag = entityTag(entity);
                 budget.retain(tag.weight());
@@ -168,15 +190,20 @@ final class RewindState {
             Long2ObjectOpenHashMap<StateTag> tiles = new Long2ObjectOpenHashMap<>();
             for (TileEntity tile : world.loadedTileEntityList) {
                 var pos = tile.getPos();
-                if (tile.isInvalid() || loadedChunk(world, chunkKey(pos)) == null) {
+                if (tile.isInvalid() || !visible.test(chunkKey(pos))) {
                     continue;
+                }
+                if (tiles.size() >= MAX_TILES) {
+                    throw new Boundary("timewalk.history.budget");
                 }
                 StateTag tag = tileTag(tile);
                 budget.retain(tag.weight());
                 tiles.put(pos.toLong(), tag);
             }
-            List<BlockEventData> blockEvents = BlockEvents.copy(world);
-            List<DeferredUpdate> deferred = state.deferred(world);
+            List<BlockEventData> blockEvents = new ArrayList<>(BlockEvents.copy(world).stream()
+                .filter(event -> visible.test(chunkKey(event.getPosition()))).toList());
+            List<DeferredUpdate> deferred = new ArrayList<>(state.deferred(world).stream()
+                .filter(update -> visible.test(updateChunk(world, update))).toList());
             if (blockEvents.size() > MAX_SCHEDULED) {
                 throw new Boundary("timewalk.history.budget");
             }
@@ -185,7 +212,7 @@ final class RewindState {
             }
             List<NextTickListEntry> scheduled = new ArrayList<>();
             for (NextTickListEntry tick : ((WorldServerAccess) world).getPendingTickListEntriesTreeSet()) {
-                if (loadedChunk(world, chunkKey(tick.position)) == null) {
+                if (!visible.test(chunkKey(tick.position))) {
                     continue;
                 }
                 if (!isVanilla(tick.getBlock().getRegistryName())) {
@@ -205,7 +232,7 @@ final class RewindState {
                 }
             }
             budget.retain(128 + 64L * (scheduled.size() + blockEvents.size() + deferred.size()));
-            return new WorldSnapshot(Clock.capture(world), entities, tiles, scheduled, blockEvents, deferred);
+            return new WorldSnapshot(Clock.capture(world), entities, loadedEntities, tiles, scheduled, blockEvents, deferred);
         }
     }
 
@@ -230,6 +257,9 @@ final class RewindState {
             tag.setFloat("health", player.getHealth());
             tag.setFloat("absorption", player.getAbsorptionAmount());
             tag.setInteger("air", player.getAir());
+            var fire = (EntityFireAccess) player;
+            tag.setInteger("fire", fire.timewalk$getFireTicks());
+            tag.setBoolean("TimeWalkBurning", fire.timewalk$getFlag(BURNING_FLAG));
             tag.setFloat("xp", player.experience);
             tag.setInteger("xpLevel", player.experienceLevel);
             tag.setInteger("xpTotal", player.experienceTotal);
@@ -284,6 +314,8 @@ final class RewindState {
             player.setHealth(tag.getFloat("health"));
             player.setAbsorptionAmount(tag.getFloat("absorption"));
             player.setAir(tag.getInteger("air"));
+            ((EntityFireAccess) player).timewalk$setFireTicks(tag.getInteger("fire"));
+            restoreBurningFlag(player, tag);
             player.getFoodStats().readNBT(tag);
             boolean experienceChanged = previous == null || tag.getFloat("xp") != player.experience
                 || tag.getInteger("xpLevel") != player.experienceLevel || tag.getInteger("xpTotal") != player.experienceTotal;
@@ -335,7 +367,7 @@ final class RewindState {
     record Clock(long total, long time, int clear, int rain, int thunder, boolean raining, boolean thundering,
                  int lcg, float rainStrength, float oldRain, float thunderStrength, float oldThunder) {
         static Clock capture(WorldServer world) {
-            WorldInfo info = world.getWorldInfo();
+            WorldInfo info = savedInfo(world);
             WorldAccess fields = (WorldAccess) world;
             return new Clock(world.getTotalWorldTime(), world.getWorldTime(), info.getCleanWeatherTime(),
                 info.getRainTime(), info.getThunderTime(), info.isRaining(), info.isThundering(),
@@ -344,9 +376,13 @@ final class RewindState {
         }
 
         void apply(WorldServer world) {
-            WorldInfo info = world.getWorldInfo();
+            WorldInfo info = savedInfo(world);
             info.setWorldTotalTime(total);
-            world.setWorldTime(time);
+            if (info == world.getWorldInfo()) {
+                world.setWorldTime(time);
+            } else {
+                info.setWorldTime(time);
+            }
             info.setCleanWeatherTime(clear);
             info.setRainTime(rain);
             info.setThunderTime(thunder);
@@ -365,6 +401,15 @@ final class RewindState {
                 world.getGameRules().getBoolean("doDaylightCycle")), dimension);
             players.sendPacketToAllPlayersInDimension(new SPacketChangeGameState(7, rainStrength), dimension);
             players.sendPacketToAllPlayersInDimension(new SPacketChangeGameState(8, thunderStrength), dimension);
+        }
+
+        private static WorldInfo savedInfo(WorldServer world) {
+            WorldInfo info = world.getWorldInfo();
+            // Vanilla secondary dimensions read the saved clock through a read-only delegate.
+            while (info instanceof DerivedWorldInfoAccess derived) {
+                info = derived.timewalk$getDelegate();
+            }
+            return info;
         }
     }
 

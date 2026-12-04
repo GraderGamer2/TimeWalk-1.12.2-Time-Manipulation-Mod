@@ -15,7 +15,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import timewalk.TimeWalk;
-import timewalk.engine.TemporalMode;
 import timewalk.world.TemporalServer;
 
 @Mixin(WorldServer.class)
@@ -60,11 +59,10 @@ abstract class WorldServerMixin {
         return state == null || !state.isExtraWorldStep();
     }
 
-    @Inject(method = {"updateBlockTick", "addBlockEvent"}, at = @At("HEAD"), cancellable = true)
+    @Inject(method = {"updateBlockTick", "scheduleBlockUpdate", "addBlockEvent"}, at = @At("HEAD"), cancellable = true)
     private void timewalk$preventNewScheduledUpdates(BlockPos pos, Block block, int first, int second, CallbackInfo ci) {
         var state = timewalk$state();
-        if (state != null && state.mode() == TemporalMode.REWINDING
-            && !state.rewind().isRestoring() && !state.rewind().isPopulating()) {
+        if (state != null && state.rewind().blocksLiveWrite((WorldServer) (Object) this, pos)) {
             ci.cancel();
         }
     }

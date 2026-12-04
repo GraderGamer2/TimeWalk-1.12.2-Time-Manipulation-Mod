@@ -3,6 +3,7 @@ package timewalk.mixin;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import net.minecraft.block.Block;
 import net.minecraft.entity.Entity;
+import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ITickable;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -16,7 +17,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import timewalk.TimeWalk;
 import timewalk.client.ClientTimeline;
-import timewalk.engine.TemporalMode;
 import timewalk.world.DeferredUpdate;
 import timewalk.world.TemporalServer;
 
@@ -60,9 +60,24 @@ abstract class WorldMixin {
     @Inject(method = "spawnEntity", at = @At("HEAD"), cancellable = true)
     private void timewalk$preventNewEntitiesWhileRewinding(Entity entity, CallbackInfoReturnable<Boolean> cir) {
         var state = timewalk$server();
-        if (state != null && state.mode() == TemporalMode.REWINDING
-            && !state.rewind().isRestoring() && !state.rewind().isPopulating()) {
+        if (state != null && state.rewind().blocksLiveWrite((WorldServer) timewalk$world(), entity.getPosition())) {
             cir.setReturnValue(false);
+        }
+    }
+
+    @Inject(method = "setTileEntity", at = @At("HEAD"), cancellable = true)
+    private void timewalk$preventNewTilesWhileRewinding(BlockPos pos, TileEntity tile, CallbackInfo ci) {
+        var state = timewalk$server();
+        if (state != null && state.rewind().blocksLiveWrite((WorldServer) timewalk$world(), pos)) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "removeTileEntity", at = @At("HEAD"), cancellable = true)
+    private void timewalk$preventRemovingTilesWhileRewinding(BlockPos pos, CallbackInfo ci) {
+        var state = timewalk$server();
+        if (state != null && state.rewind().blocksLiveWrite((WorldServer) timewalk$world(), pos)) {
+            ci.cancel();
         }
     }
 
@@ -101,7 +116,8 @@ abstract class WorldMixin {
     private void timewalk$neighbor(BlockPos position, Block block, BlockPos source, boolean observer, CallbackInfo ci) {
         var state = timewalk$server();
         if (state != null && !state.worldStep()
-            && (state.rewind().isRestoring() || state.defer((WorldServer) timewalk$world(),
+            && (state.rewind().isRestoring() || state.rewind().blocksLiveWrite((WorldServer) timewalk$world(), position)
+                || state.defer((WorldServer) timewalk$world(),
                 new DeferredUpdate.Neighbor(position, block, source, observer)))) {
             ci.cancel();
         }

@@ -5,5 +5,10 @@ public enum TemporalMode {
     STOPPED,
     SLOWED,
     REWINDING,
-    ACCELERATED
+    ACCELERATED,
+    PREPARING_REWIND;
+
+    public boolean rewindSession() {
+        return this == PREPARING_REWIND || this == REWINDING;
+    }
 }

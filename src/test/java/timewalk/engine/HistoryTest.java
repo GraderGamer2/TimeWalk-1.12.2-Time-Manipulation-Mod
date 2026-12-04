@@ -3,6 +3,7 @@ package timewalk.engine;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -58,5 +59,21 @@ class HistoryTest {
         assertTrue(history.add("latest", 4, 8, 10));
         history.removeNewest();
         assertEquals("recent", history.newest());
+    }
+
+    @Test
+    void keepsOnlyTheConsecutiveFramesValidatedForRewind() {
+        History<Integer> history = new History<>();
+        for (int frame = 1; frame <= 4; frame++) {
+            assertTrue(history.add(frame, frame, 2, 8));
+        }
+        List<Integer> candidates = history.newestFirst();
+        history.keepNewest(2);
+        assertEquals(List.of(4, 3, 2, 1), candidates);
+        assertEquals(List.of(4, 3), history.newestFirst());
+        assertTrue(history.add(5, 5, 4, 8));
+        assertEquals(List.of(5, 4, 3), history.newestFirst());
+        history.keepNewest(0);
+        assertNull(history.newest());
     }
 }

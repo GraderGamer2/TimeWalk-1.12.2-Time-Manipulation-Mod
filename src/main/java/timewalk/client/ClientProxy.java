@@ -124,10 +124,14 @@ public final class ClientProxy extends CommonProxy {
     }
 
     private String watchLabel(boolean holdingWatch) {
+        if (status.mode == TemporalMode.PREPARING_REWIND) {
+            return I18n.format("timewalk.hud.preparing_rewind");
+        }
         if (status.mode == TemporalMode.NORMAL) {
             return I18n.format("timewalk.hud.ready", modeLabel(status.selectedMode, status.selectedSpeed));
         }
-        String active = I18n.format("timewalk.hud.active", modeLabel(status.mode, status.speed));
+        String active = status.mode == TemporalMode.REWINDING ? I18n.format("timewalk.hud.rewinding")
+            : I18n.format("timewalk.hud.active", modeLabel(status.mode, status.speed));
         if (status.mode == TemporalMode.STOPPED && status.stopSecondsRemaining > 0) {
             active = I18n.format("timewalk.hud.countdown", active, status.stopSecondsRemaining);
         }
@@ -144,6 +148,7 @@ public final class ClientProxy extends CommonProxy {
             case ACCELERATED -> I18n.format("timewalk.mode.accelerated", TimeWalkConfig.formatMultiplier(speed));
             case STOPPED -> I18n.format("timewalk.mode.stopped");
             case REWINDING -> I18n.format("timewalk.mode.rewinding");
+            case PREPARING_REWIND -> I18n.format("timewalk.hud.preparing_rewind");
             case NORMAL -> I18n.format("timewalk.mode.normal");
         };
     }

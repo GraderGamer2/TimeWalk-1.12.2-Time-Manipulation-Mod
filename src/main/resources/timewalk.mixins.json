@@ -7,12 +7,14 @@
   "mixins": [
     "ChunkMixin",
     "ChunkProviderServerMixin",
-    "DistantHorizonsTaskMixin",
+    "DerivedWorldInfoAccess",
+    "EntityFireAccess",
     "EntityLivingBaseAccess",
     "MinecraftServerMixin",
     "NbtLongArrayAccess",
     "EntityPlayerMPMixin",
     "NetHandlerPlayServerMixin",
+    "PlayerChunkMapEntryMixin",
     "WorldAccess",
     "WorldMixin",
     "WorldServerAccess",
@@ -27,6 +29,7 @@
     "PlayerControllerAccess",
     "RenderEntityItemMixin",
     "RenderManagerMixin",
+    "TextureAtlasSpriteMixin",
     "WorldClientMixin"
   ],
   "injectors": {

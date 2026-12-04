@@ -48,7 +48,7 @@ public final class ClientTimeline {
         worldSteps = switch (mode) {
             case NORMAL -> 1;
             case SLOWED, ACCELERATED -> CLOCK.advance(speed);
-            case STOPPED, REWINDING -> 0;
+            case STOPPED, PREPARING_REWIND, REWINDING -> 0;
         };
         if (mode != TemporalMode.SLOWED) {
             return;
@@ -110,11 +110,15 @@ public final class ClientTimeline {
     }
 
     public static boolean blocksInteraction(EntityPlayer entity) {
-        return mode == TemporalMode.REWINDING || (mode == TemporalMode.STOPPED && !exempt(entity));
+        return mode.rewindSession() || (mode == TemporalMode.STOPPED && !exempt(entity));
     }
 
     public static boolean rewinding() {
         return mode == TemporalMode.REWINDING;
+    }
+
+    public static boolean freezesFireAnimation() {
+        return mode == TemporalMode.STOPPED || mode == TemporalMode.PREPARING_REWIND;
     }
 
     public static boolean receivesMotion() {
@@ -146,7 +150,7 @@ public final class ClientTimeline {
 
     public static float partialTick(float partial) {
         return switch (mode) {
-            case STOPPED -> 1.0F;
+            case STOPPED, PREPARING_REWIND -> 1.0F;
             case SLOWED -> Math.min(1.0F, (elapsed + partial) / interval);
             case REWINDING, NORMAL, ACCELERATED -> partial;
         };

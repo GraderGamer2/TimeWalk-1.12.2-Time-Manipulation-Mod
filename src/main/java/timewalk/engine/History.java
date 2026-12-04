@@ -2,6 +2,8 @@ package timewalk.engine;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Predicate;
 
 /** Complete, monotonically ordered tick records with oldest-first eviction. */
@@ -45,10 +47,20 @@ public final class History<T> {
         if (remaining < 0) {
             return false;
         }
-        while (entries.size() > remaining) {
+        keepNewest(remaining);
+        return true;
+    }
+
+    public List<T> newestFirst() {
+        List<T> frames = new ArrayList<>(entries.size());
+        entries.descendingIterator().forEachRemaining(entry -> frames.add(entry.frame()));
+        return frames;
+    }
+
+    public void keepNewest(int count) {
+        while (entries.size() > count) {
             removeOldest();
         }
-        return true;
     }
 
     private int countNewerThanMatch(Predicate<? super T> predicate) {

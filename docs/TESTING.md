@@ -2,7 +2,7 @@
 
 ## Automated build
 
-Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget and oversized frame rejection. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
+Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget, oversized frame rejection and retaining the contiguous sequence validated for playback. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
 
 ## Reference Cleanroom pack
 
@@ -31,6 +31,14 @@ This pack uses Minecraft 1.12.2, Cleanroom 0.7.17-alpha, Java 25, and a six-chun
 | The One Probe CE | 1.12-1.4.1 |
 | Universal Tweaks | 1.21.0 |
 | VintageFix | 0.7.2 |
+
+## Verified in 0.4.6-alpha
+
+Cleanroom 0.7.17-alpha played the watch test with fifteen reference mods, including Distant Horizons 3.4.0 and Alfheim 1.6, at a six-chunk view distance and a 512 MiB history budget. A real right-click halted world and entity ticks while the client kept ticking. Distant Horizons ran generation work during preparation and playback. Remote block edits and scheduled updates survived.
+
+Playback restored mined blocks, tool durability, player movement and mobs on both sides of their death animation. It also removed newly placed fire, restored extinguished fire and its original scheduled tick, restored the age of an existing fire, and reversed fire spreading onto planks. The client held and then reversed its flame animation. Player and mob burn timers and burning flags returned to the recorded state.
+
+All fifteen rapid-flight attempts restored the latest test block while chunks streamed in. Fourteen also moved the world clock backward. In the shortest attempt, the available frames covered the edit within its current world tick. The travel checks also restored a chest transfer and native scheduled updates, replayed across a forced unload using the newer frames, preserved stable riding links, and restored a block and the clock in the Nether. All eleven unit tests passed.
 
 ## Verified in 0.4.5-alpha
 
@@ -90,8 +98,9 @@ A disposable flat world on Cleanroom 0.7.17-alpha ran all three modes. The serve
 | Stop | Activate Stop using the watch. Verify that mobs, item age, furnace progress, daylight and scheduled redstone stop. Walk, break and place blocks, open a chest and fire a projectile. Resume and check deferred updates apply once. Configure a timer and verify the displayed seconds count down until time resumes. |
 | Slow | Verify 0.1×, 0.5× and 0.9× against the normal world clock. Toggle player immunity and check sprinting, jumping, camera and menus. Test beyond one render frame and across multiple worlds. |
 | Speed Up | Verify 1.1×, 1.7× and 2.0× against world time, entity age and Forge world-tick events. Check player and vehicle ticks stay regular. Toggle Speed Up with the watch and with `/timewalk fast`. |
-| Rewind | Move an item between a chest and a player. Release a projectile, place and break blocks, then activate Rewind. Check that the server consumes one history frame per tick. Compare inventory totals, entity presence, block state and pending ticks to the earlier timeline. Rewind across death and spawning of non-player entities. |
-| Boundaries | Load unrelated chunks while recording and verify that Rewind still restores a block or inventory transfer. Unload or reload an affected chunk and verify that the frame stops playback before any part of its transaction is restored. Verify restored blocks cannot trap the player. |
+| Rewind | Move an item between a chest and a player. Release a projectile, place and break blocks, then activate Rewind. Verify that preparation pauses simulation while the HUD and controls respond. Check that playback consumes one history frame per tick. Compare inventory totals, entity presence, block state and pending ticks to the earlier timeline. |
+| Fire | Ignite and extinguish blocks, let fire spread to a flammable block, and light a mob on fire. Check the restored blocks, age, pending ticks, burn state and visible animation. |
+| Boundaries | Generate distant chunks during recording, preparation and playback. Verify that nearby edits rewind and the distant generation stays in place. Force an affected chunk to unload and confirm that the newer compatible frames can still replay. Verify that restored blocks cannot trap the player. |
 | Multiplayer | Try toggling from an unprivileged account, disconnect the activator during Stop and check operation on host and client. |
 | Mod packs | Test loaded factories, pipe networks, mobs and performance-mod combinations against the roadmap. Record exact versions before reporting support. |
 

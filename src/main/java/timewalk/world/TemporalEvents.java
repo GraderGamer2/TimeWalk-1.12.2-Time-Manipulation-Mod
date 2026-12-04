@@ -76,27 +76,11 @@ public final class TemporalEvents {
         }
     }
 
-    @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public void chunkLoads(ChunkEvent.Load event) {
-        var state = TimeWalk.worldState(event.getWorld());
-        if (state != null) {
-            state.rewind().chunkChanged(event.getChunk(), true);
-        }
-    }
-
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void chunkUnloads(ChunkEvent.Unload event) {
         var state = TimeWalk.worldState(event.getWorld());
         if (state != null) {
-            state.rewind().chunkChanged(event.getChunk(), false);
-        }
-    }
-
-    @SubscribeEvent
-    public void worldLoads(WorldEvent.Load event) {
-        var state = TimeWalk.worldState(event.getWorld());
-        if (state != null) {
-            state.rewind().boundary("timewalk.history.topology");
+            state.rewind().chunkUnloaded(event.getChunk());
         }
     }
 
@@ -150,7 +134,7 @@ public final class TemporalEvents {
         var target = event.getEntityLiving();
         if (target.world instanceof WorldServer world) {
             TemporalServer state = TimeWalk.worldState(world);
-            if (state != null && (state.mode() == TemporalMode.REWINDING
+            if (state != null && (state.mode().rewindSession()
                 || (state.shouldDeferDamage(target) && state.defer(world,
                     new DeferredUpdate.Attack(target.getUniqueID(), event.getSource(), event.getAmount()))))) {
                 event.setCanceled(true);
@@ -164,7 +148,7 @@ public final class TemporalEvents {
         if (state == null || event.getCommand() instanceof TemporalCommand) {
             return;
         }
-        if (state.mode() == TemporalMode.REWINDING) {
+        if (state.mode().rewindSession()) {
             event.setCanceled(true);
         } else {
             state.rewind().boundary("timewalk.history.command");

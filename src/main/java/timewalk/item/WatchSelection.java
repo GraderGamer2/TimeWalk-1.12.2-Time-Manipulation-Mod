@@ -18,7 +18,8 @@ public record WatchSelection(TemporalMode mode, FastMultiplier fast, SlowMultipl
         NBTTagCompound data = player.getEntityData().getCompoundTag(EntityPlayer.PERSISTED_NBT_TAG)
             .getCompoundTag(TimeWalk.ID);
         TemporalMode chosen = readEnum(data, ABILITY, TemporalMode.STOPPED);
-        return new WatchSelection(chosen == TemporalMode.NORMAL ? TemporalMode.STOPPED : chosen,
+        return new WatchSelection(chosen == TemporalMode.NORMAL || chosen == TemporalMode.PREPARING_REWIND
+            ? TemporalMode.STOPPED : chosen,
             readEnum(data, FAST, TimeWalkConfig.fast.multiplier), readEnum(data, SLOW, TimeWalkConfig.slow.multiplier));
     }
 
@@ -35,7 +36,7 @@ public record WatchSelection(TemporalMode mode, FastMultiplier fast, SlowMultipl
 
     public WatchSelection nextAbility() {
         TemporalMode next = switch (mode) {
-            case NORMAL, REWINDING -> TemporalMode.STOPPED;
+            case NORMAL, PREPARING_REWIND, REWINDING -> TemporalMode.STOPPED;
             case STOPPED -> TemporalMode.ACCELERATED;
             case ACCELERATED -> TemporalMode.SLOWED;
             case SLOWED -> TemporalMode.REWINDING;

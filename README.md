@@ -4,7 +4,7 @@ TimeWalk is a Minecraft 1.12.2 mod for Cleanroom. It changes when the world simu
 
 ## Play
 
-Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.4.5-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
+Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.4.6-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
 
 Hold the Magic Pocket Watch in your main hand, or in your offhand with your main hand empty.
 
@@ -23,7 +23,7 @@ The watch starts on Stop and remembers the last mode and both multiplier choices
 | Time Stop | Freezes the world while the activating player stays active. |
 | Time Speed Up | 1.1×, 1.2×, 1.3×, 1.4×, 1.5×, 1.6×, 1.7×, 1.8×, 1.9×, 2.0× |
 | Time Slow | 0.9×, 0.8×, 0.7×, 0.6×, 0.5×, 0.4×, 0.3×, 0.2×, 0.1× |
-| Time Rewind | Plays history backward at 1× and ends when the available history runs out. |
+| Time Rewind | Freezes gameplay while the hotbar shows **Preparing rewind…**. Once the history is checked, **Rewinding time (1×)** appears and playback begins. |
 
 Rewind keeps the activating player's position and view by default. Turn off **temporalImmunity** under **Time Rewind** to rewind your movement and view. Block edits and inventories rewind with either setting.
 
@@ -33,7 +33,9 @@ The host controls time in an integrated server. A dedicated server can enable le
 
 ## Alpha coverage
 
-Rewind can run in single-player with other mods installed. It restores recorded vanilla blocks, supported entities and tile inventories, scheduled ticks, world time, weather, dropped items and player inventory. TimeWalk delays unloading chunks that recent frames need. If a chunk becomes unavailable, Rewind can play the newer complete frames. Loaded modded mobs or block entities can prevent capture, and unsupported modded block changes reset the timeline. Vanilla mobs can rewind together when their riding relationships stay the same. Mount changes, player riding or sleeping, death, commands and incomplete history can reset the timeline. Client particles can freeze and slow. Reverse particles, reverse audio, modded storage networks and Forge-only support are development targets.
+Rewind can run in single-player with other mods installed. It restores recorded vanilla blocks, supported entities and tile inventories, scheduled ticks, world time, weather, dropped items and player inventory. This includes fire placement, extinguishing, the native fire spread countdowns and entity burn timers. The history covers nearby chunks that the server recently sent to the player and runs up to ten seconds or 200 frames. Distant terrain can generate during preparation and playback. TimeWalk delays unloading chunks that recent frames need. If a chunk becomes unavailable, Rewind can play the newer complete frames.
+
+Modded mobs, modded block entities and unsupported modded block changes in the recorded area can interrupt capture. Vanilla mobs can rewind together while their riding relationships stay the same. Mount changes, player riding or sleeping, death, commands and incomplete transactions can reset the timeline. Client particles can freeze and slow. Reverse particles, reverse audio, modded storage networks and Forge-only support are development targets.
 
 ## Build
 

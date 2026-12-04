@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.6-alpha
+
+- Freeze gameplay and display **Preparing rewind…** while validating recorded frames in batches. Show **Rewinding time (1×)** when playback starts.
+- Record recently watched chunks in the player's dimension and let distant terrain generate during both preparation and playback.
+- Restore fire blocks, fire age and pending fire ticks along with the burn state of the player and mobs. Pause and reverse the vanilla flame textures.
+
 ## 0.4.5-alpha
 
 - Pause Distant Horizons background generation jobs during Rewind and let them continue when playback ends.
