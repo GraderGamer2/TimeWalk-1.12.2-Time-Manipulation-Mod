@@ -4,6 +4,42 @@
 
 Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget and oversized frame rejection. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
 
+## Reference Cleanroom pack
+
+This pack uses Minecraft 1.12.2, Cleanroom 0.7.17-alpha, Java 25, and a six-chunk vanilla view distance. The recent Rewind reports used a 512 MiB history budget. Use the exact mod versions below when reproducing a report and record the subset that actually ran in each test.
+
+| Mod | Version |
+| --- | --- |
+| Alfheim | 1.6 |
+| Celeritas | 2.6.0-dev |
+| Celeritas Dynamic Lights | 1.2.11 |
+| Celeritas Extra | 0.11.3-beta |
+| Distant Horizons | 3.4.0 |
+| Enchantment Descriptions | 1.1.20 |
+| Fixeroo | 2.3.7 |
+| Fugue | 0.25.5 |
+| Gnetum | 1.4.3 |
+| Had Enough Items | 4.38.1 |
+| JEI Area Fixer | 2.4.0 |
+| LemonSkin | 4.0.0 |
+| LoliASM (Chibi) | 5.34 |
+| OnlyZoom | 1.2.3 |
+| Red Core | 0.7.1 |
+| Scalar Legacy | 1.0.1 |
+| Sound Physics | 1.3.2-beta |
+| Stellar Core | 1.6.11 |
+| The One Probe CE | 1.12-1.4.1 |
+| Universal Tweaks | 1.21.0 |
+| VintageFix | 0.7.2 |
+
+## Verified in 0.4.5-alpha
+
+An actual watch click on Cleanroom 0.7.17-alpha with fifteen mods from the reference pack and a 512 MiB budget replayed a survival mining sequence. In 0.4.4-alpha, a deferrable Distant Horizons task changed the pending queue and playback stopped after eight reversed ticks. A normal relative movement packet also moved a tracked drop away from its rewind pose. In 0.4.5-alpha the test rewound 62 ticks, restored all three mined blocks and the pickaxe's durability, kept the watch selected, and preserved the recorded drop position. It deferred the conflicting task through playback and ran essential work during playback. A generated block, chest contents, and pending update in an already populated chunk survived the rewind.
+
+The camera interpolated position and view in the updated run. Rewind revived a pig that had already been removed and a pig that was still in its death animation. The client cleared the death rotation when the living state returned. The second pig produced drops when killed again after playback.
+
+All fifteen flight trials reversed the world clock with Distant Horizons loaded. The same JAR also ran with fourteen companion mods and Distant Horizons removed. Both configurations passed the Stop, Slow, Speed Up, chest transfer, scheduled update and forced unload checks. All ten unit tests passed.
+
 ## Verified in 0.4.4-alpha
 
 An actual watch click in Cleanroom 0.7.17-alpha with fifteen companion mods, including Distant Horizons 3.4.0 and Alfheim 1.6, tested six block edits and a chest transfer around queued unloads. In 0.4.3-alpha, playback stopped after 14 reversed ticks and left the edits in place. In 0.4.4-alpha, playback reversed 115 ticks, restored five block edits and the transfer, and released all six chunks. The oldest edit fell outside the available history. A chunk queued for unload during playback remained available while it was needed. A normal loaded-chunk lookup preserved the delayed unload request.

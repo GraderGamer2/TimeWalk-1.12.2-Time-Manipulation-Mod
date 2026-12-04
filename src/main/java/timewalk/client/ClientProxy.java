@@ -3,6 +3,8 @@ package timewalk.client;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.entity.item.EntityItem;
 import net.minecraftforge.client.event.ModelRegistryEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.model.ModelLoader;
@@ -18,6 +20,7 @@ import timewalk.TimeWalk;
 import timewalk.config.TimeWalkConfig;
 import timewalk.engine.TemporalMode;
 import timewalk.item.TemporalWatch;
+import timewalk.mixin.EntityItemAccess;
 import timewalk.net.TemporalNetwork;
 
 public final class ClientProxy extends CommonProxy {
@@ -53,6 +56,13 @@ public final class ClientProxy extends CommonProxy {
             entity.setPosition(pose.x(), pose.y(), pose.z());
             entity.rotationYaw = pose.yaw();
             entity.rotationPitch = pose.pitch();
+            if (pose.animationTicks() != TemporalNetwork.Pose.NO_ANIMATION) {
+                if (entity instanceof EntityLivingBase living) {
+                    living.deathTime = pose.animationTicks();
+                } else if (entity instanceof EntityItem item) {
+                    ((EntityItemAccess) item).timewalk$setAge(pose.animationTicks());
+                }
+            }
             ClientTimeline.notePose(entity);
         }
     }

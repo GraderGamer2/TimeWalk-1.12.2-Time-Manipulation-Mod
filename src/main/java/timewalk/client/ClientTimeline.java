@@ -2,6 +2,7 @@ package timewalk.client;
 
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.util.math.MathHelper;
 import timewalk.engine.PlayerClock;
 import timewalk.engine.SimulationClock;
 import timewalk.engine.TemporalMode;
@@ -121,7 +122,12 @@ public final class ClientTimeline {
     }
 
     public static void notePose(Entity entity) {
+        entity.prevRotationYaw = entity.rotationYaw - MathHelper.wrapDegrees(entity.rotationYaw - entity.prevRotationYaw);
         POSE_TIMES.put(entity, System.nanoTime());
+    }
+
+    public static boolean hasRewindPose(Entity entity) {
+        return rewinding() && POSE_TIMES.containsKey(entity);
     }
 
     public static float entityPartialTick(Entity entity, float partial) {

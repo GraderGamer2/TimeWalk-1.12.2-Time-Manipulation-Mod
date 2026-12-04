@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.block.BlockEventData;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityList;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.inventory.ContainerChest;
 import net.minecraft.item.ItemStack;
@@ -15,7 +16,6 @@ import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagLongArray;
 import net.minecraft.nbt.NBTTagString;
 import net.minecraft.network.play.server.SPacketChangeGameState;
-import net.minecraft.network.play.server.SPacketHeldItemChange;
 import net.minecraft.network.play.server.SPacketPlayerPosLook;
 import net.minecraft.network.play.server.SPacketSetExperience;
 import net.minecraft.potion.PotionEffect;
@@ -30,6 +30,7 @@ import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.storage.WorldInfo;
 import timewalk.mixin.NbtLongArrayAccess;
+import timewalk.mixin.EntityLivingBaseAccess;
 import timewalk.mixin.WorldAccess;
 import timewalk.mixin.WorldServerAccess;
 import timewalk.world.DeferredUpdate;
@@ -82,6 +83,9 @@ final class RewindState {
         nbt.removeTag("Passengers");
         nbt.setString("id", id.toString());
         nbt.setInteger("TimeWalkTicks", entity.ticksExisted);
+        if (entity instanceof EntityLivingBase living) {
+            nbt.setBoolean("TimeWalkHandledDeath", ((EntityLivingBaseAccess) living).timewalk$hasHandledDeath());
+        }
         return new StateTag(nbt, Mounts.capture(entity));
     }
 
@@ -223,7 +227,6 @@ final class RewindState {
             tag.setTag("ender", player.getInventoryEnderChest().saveInventoryToNBT());
             tag.setTag("cursor", player.inventory.getItemStack().writeToNBT(new NBTTagCompound()));
             tag.setTag("effects", potionEffects(player));
-            tag.setInteger("slot", player.inventory.currentItem);
             tag.setFloat("health", player.getHealth());
             tag.setFloat("absorption", player.getAbsorptionAmount());
             tag.setInteger("air", player.getAir());
@@ -234,6 +237,8 @@ final class RewindState {
             tag.setDouble("x", player.posX);
             tag.setDouble("y", player.posY);
             tag.setDouble("z", player.posZ);
+            tag.setFloat("yaw", player.rotationYaw);
+            tag.setFloat("pitch", player.rotationPitch);
             tag.setDouble("mx", player.motionX);
             tag.setDouble("my", player.motionY);
             tag.setDouble("mz", player.motionZ);
@@ -252,18 +257,22 @@ final class RewindState {
             return false;
         }
 
-        static void apply(EntityPlayerMP player, StateTag snapshot, boolean immune, Destination destination) {
+        static void apply(EntityPlayerMP player, StateTag snapshot, StateTag previous, boolean immune, Destination destination) {
             var tag = snapshot.data();
-            player.inventory.readFromNBT(tag.getTagList("inventory", 10));
-            player.getInventoryEnderChest().loadInventoryFromNBT(tag.getTagList("ender", 10));
-            player.inventory.setItemStack(new ItemStack(tag.getCompoundTag("cursor")));
-            int slot = tag.getInteger("slot");
-            if (player.inventory.currentItem != slot) {
-                player.inventory.currentItem = slot;
-                player.connection.sendPacket(new SPacketHeldItemChange(slot));
+            var current = previous == null ? new NBTTagCompound() : previous.data();
+            boolean inventoryChanged = !tag.getTag("inventory").equals(current.getTag("inventory"));
+            boolean cursorChanged = !tag.getTag("cursor").equals(current.getTag("cursor"));
+            if (inventoryChanged) {
+                player.inventory.readFromNBT(tag.getTagList("inventory", 10));
+            }
+            if (!tag.getTag("ender").equals(current.getTag("ender"))) {
+                player.getInventoryEnderChest().loadInventoryFromNBT(tag.getTagList("ender", 10));
+            }
+            if (cursorChanged) {
+                player.inventory.setItemStack(new ItemStack(tag.getCompoundTag("cursor")));
             }
             NBTTagList effects = tag.getTagList("effects", 10);
-            if (!effects.equals(potionEffects(player))) {
+            if (!effects.equals(current.getTag("effects"))) {
                 player.clearActivePotions();
                 for (int index = 0; index < effects.tagCount(); index++) {
                     PotionEffect effect = PotionEffect.readCustomPotionEffectFromNBT(effects.getCompoundTagAt(index));
@@ -276,9 +285,14 @@ final class RewindState {
             player.setAbsorptionAmount(tag.getFloat("absorption"));
             player.setAir(tag.getInteger("air"));
             player.getFoodStats().readNBT(tag);
-            player.experience = tag.getFloat("xp");
-            player.experienceLevel = tag.getInteger("xpLevel");
-            player.experienceTotal = tag.getInteger("xpTotal");
+            boolean experienceChanged = previous == null || tag.getFloat("xp") != player.experience
+                || tag.getInteger("xpLevel") != player.experienceLevel || tag.getInteger("xpTotal") != player.experienceTotal;
+            if (experienceChanged) {
+                player.experience = tag.getFloat("xp");
+                player.experienceLevel = tag.getInteger("xpLevel");
+                player.experienceTotal = tag.getInteger("xpTotal");
+                player.connection.sendPacket(new SPacketSetExperience(player.experience, player.experienceTotal, player.experienceLevel));
+            }
             if (!immune) {
                 player.motionX = tag.getDouble("mx");
                 player.motionY = tag.getDouble("my");
@@ -286,15 +300,21 @@ final class RewindState {
                 player.fallDistance = tag.getFloat("fall");
                 player.onGround = tag.getBoolean("ground");
             }
-            if (destination.x() != player.posX || destination.y() != player.posY || destination.z() != player.posZ) {
-                player.connection.setPlayerLocation(destination.x(), destination.y(), destination.z(), 0, 0,
-                    EnumSet.of(SPacketPlayerPosLook.EnumFlags.Y_ROT, SPacketPlayerPosLook.EnumFlags.X_ROT));
+            float yaw = tag.getFloat("yaw");
+            float pitch = tag.getFloat("pitch");
+            boolean relocated = destination.x() != player.posX || destination.y() != player.posY || destination.z() != player.posZ;
+            if (relocated || !immune && (yaw != player.rotationYaw || pitch != player.rotationPitch)) {
                 if (immune) {
+                    player.connection.setPlayerLocation(destination.x(), destination.y(), destination.z(), 0, 0,
+                        EnumSet.of(SPacketPlayerPosLook.EnumFlags.Y_ROT, SPacketPlayerPosLook.EnumFlags.X_ROT));
                     player.fallDistance = 0;
+                } else {
+                    player.connection.setPlayerLocation(destination.x(), destination.y(), destination.z(), yaw, pitch, Set.of());
                 }
             }
-            player.sendContainerToPlayer(player.inventoryContainer);
-            player.connection.sendPacket(new SPacketSetExperience(player.experience, player.experienceTotal, player.experienceLevel));
+            if (inventoryChanged || cursorChanged) {
+                player.sendContainerToPlayer(player.inventoryContainer);
+            }
         }
 
         private static NBTTagList potionEffects(EntityPlayerMP player) {

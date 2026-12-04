@@ -63,7 +63,8 @@ abstract class WorldServerMixin {
     @Inject(method = {"updateBlockTick", "addBlockEvent"}, at = @At("HEAD"), cancellable = true)
     private void timewalk$preventNewScheduledUpdates(BlockPos pos, Block block, int first, int second, CallbackInfo ci) {
         var state = timewalk$state();
-        if (state != null && state.mode() == TemporalMode.REWINDING && !state.rewind().isRestoring()) {
+        if (state != null && state.mode() == TemporalMode.REWINDING
+            && !state.rewind().isRestoring() && !state.rewind().isPopulating()) {
             ci.cancel();
         }
     }

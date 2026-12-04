@@ -15,6 +15,7 @@ import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import timewalk.config.TimeWalkConfig;
+import timewalk.engine.TemporalMode;
 import timewalk.net.TemporalNetwork;
 import timewalk.world.TemporalCommand;
 import timewalk.world.TemporalEvents;
@@ -67,6 +68,11 @@ public final class TimeWalk {
     public static TemporalServer state(MinecraftServer server) {
         TemporalServer active = state;
         return active != null && active.server() == server ? active : null;
+    }
+
+    public static boolean isRewindingOnServerThread() {
+        TemporalServer active = state;
+        return active != null && active.server().isCallingFromMinecraftThread() && active.mode() == TemporalMode.REWINDING;
     }
 
     public static TemporalServer worldState(World world) {

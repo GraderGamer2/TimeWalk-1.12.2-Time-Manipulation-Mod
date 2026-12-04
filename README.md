@@ -4,7 +4,7 @@ TimeWalk is a Minecraft 1.12.2 mod for Cleanroom. It changes when the world simu
 
 ## Play
 
-Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.4.4-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
+Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.4.5-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
 
 Hold the Magic Pocket Watch in your main hand, or in your offhand with your main hand empty.
 
@@ -25,7 +25,7 @@ The watch starts on Stop and remembers the last mode and both multiplier choices
 | Time Slow | 0.9×, 0.8×, 0.7×, 0.6×, 0.5×, 0.4×, 0.3×, 0.2×, 0.1× |
 | Time Rewind | Plays history backward at 1× and ends when the available history runs out. |
 
-Rewind keeps the activating player's position by default. Turn off **temporalImmunity** under **Time Rewind** to rewind your own movement. Block edits and inventories rewind with either setting.
+Rewind keeps the activating player's position and view by default. Turn off **temporalImmunity** under **Time Rewind** to rewind your movement and view. Block edits and inventories rewind with either setting.
 
 Craft the Magic Pocket Watch with a vanilla clock, two gold ingots and two redstone dust. The model uses the 32×32 pocket-watch sprite in `src/main/resources/assets/timewalk/textures/items/temporal_watch.png`.
 

@@ -60,7 +60,8 @@ abstract class WorldMixin {
     @Inject(method = "spawnEntity", at = @At("HEAD"), cancellable = true)
     private void timewalk$preventNewEntitiesWhileRewinding(Entity entity, CallbackInfoReturnable<Boolean> cir) {
         var state = timewalk$server();
-        if (state != null && state.mode() == TemporalMode.REWINDING && !state.rewind().isRestoring()) {
+        if (state != null && state.mode() == TemporalMode.REWINDING
+            && !state.rewind().isRestoring() && !state.rewind().isPopulating()) {
             cir.setReturnValue(false);
         }
     }

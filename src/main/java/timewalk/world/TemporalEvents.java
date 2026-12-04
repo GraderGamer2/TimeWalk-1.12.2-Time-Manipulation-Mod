@@ -20,14 +20,17 @@ import timewalk.engine.TemporalMode;
 
 public final class TemporalEvents {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public void tick(TickEvent.ServerTickEvent event) {
+    public void startTick(TickEvent.ServerTickEvent event) {
         TemporalServer state = TimeWalk.state(FMLCommonHandler.instance().getMinecraftServerInstance());
-        if (state == null) {
-            return;
-        }
-        if (event.phase == TickEvent.Phase.START) {
+        if (state != null && event.phase == TickEvent.Phase.START) {
             state.onTickStart();
-        } else {
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void endTick(TickEvent.ServerTickEvent event) {
+        TemporalServer state = TimeWalk.state(FMLCommonHandler.instance().getMinecraftServerInstance());
+        if (state != null && event.phase == TickEvent.Phase.END) {
             state.onTickEnd();
         }
     }

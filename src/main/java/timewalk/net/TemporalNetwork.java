@@ -2,6 +2,8 @@ package timewalk.net;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.entity.item.EntityItem;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.world.WorldServer;
 import net.minecraftforge.fml.common.FMLCommonHandler;
@@ -25,6 +27,7 @@ public final class TemporalNetwork {
     private static final WatchAction[] WATCH_ACTIONS = WatchAction.values();
     private static final TemporalMode[] MODES = TemporalMode.values();
     private static final int POSE_BYTES = 36;
+    private static final int ANIMATED_POSE_BYTES = POSE_BYTES + Integer.BYTES;
     private static final int POSE_LIMIT = 2048;
 
     private TemporalNetwork() {}
@@ -146,9 +149,13 @@ public final class TemporalNetwork {
         }
     }
 
-    public record Pose(int entityId, double x, double y, double z, float yaw, float pitch) {
+    public record Pose(int entityId, double x, double y, double z, float yaw, float pitch, int animationTicks) {
+        public static final int NO_ANIMATION = Integer.MIN_VALUE;
+
         public Pose(Entity entity) {
-            this(entity.getEntityId(), entity.posX, entity.posY, entity.posZ, entity.rotationYaw, entity.rotationPitch);
+            this(entity.getEntityId(), entity.posX, entity.posY, entity.posZ, entity.rotationYaw, entity.rotationPitch,
+                entity instanceof EntityLivingBase living ? living.deathTime
+                    : entity instanceof EntityItem item ? item.getAge() : NO_ANIMATION);
         }
     }
 
@@ -170,13 +177,15 @@ public final class TemporalNetwork {
             }
             dimension = buf.readInt();
             int count = buf.readUnsignedShort();
-            if (count > POSE_LIMIT || buf.readableBytes() != count * POSE_BYTES) {
+            int bytes = buf.readableBytes();
+            boolean animated = bytes == count * ANIMATED_POSE_BYTES;
+            if (count > POSE_LIMIT || !animated && bytes != count * POSE_BYTES) {
                 return;
             }
             List<Pose> decoded = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
                 decoded.add(new Pose(buf.readInt(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                    buf.readFloat(), buf.readFloat()));
+                    buf.readFloat(), buf.readFloat(), animated ? buf.readInt() : Pose.NO_ANIMATION));
             }
             poses = decoded;
         }
@@ -185,6 +194,7 @@ public final class TemporalNetwork {
         public void toBytes(ByteBuf buf) {
             buf.writeInt(dimension);
             buf.writeShort(poses.size());
+            boolean animated = poses.stream().anyMatch(pose -> pose.animationTicks() != Pose.NO_ANIMATION);
             for (Pose pose : poses) {
                 buf.writeInt(pose.entityId());
                 buf.writeDouble(pose.x());
@@ -192,6 +202,9 @@ public final class TemporalNetwork {
                 buf.writeDouble(pose.z());
                 buf.writeFloat(pose.yaw());
                 buf.writeFloat(pose.pitch());
+                if (animated) {
+                    buf.writeInt(pose.animationTicks());
+                }
             }
         }
     }

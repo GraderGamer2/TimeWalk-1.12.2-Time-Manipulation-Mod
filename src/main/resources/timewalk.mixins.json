@@ -7,6 +7,8 @@
   "mixins": [
     "ChunkMixin",
     "ChunkProviderServerMixin",
+    "DistantHorizonsTaskMixin",
+    "EntityLivingBaseAccess",
     "MinecraftServerMixin",
     "NbtLongArrayAccess",
     "EntityPlayerMPMixin",
@@ -17,9 +19,13 @@
     "WorldServerMixin"
   ],
   "client": [
+    "EntityItemAccess",
+    "EntityRendererMixin",
     "MinecraftMixin",
+    "NetHandlerPlayClientMixin",
     "ParticleManagerMixin",
     "PlayerControllerAccess",
+    "RenderEntityItemMixin",
     "RenderManagerMixin",
     "WorldClientMixin"
   ],

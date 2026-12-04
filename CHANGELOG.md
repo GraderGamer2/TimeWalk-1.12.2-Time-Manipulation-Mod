@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.5-alpha
+
+- Pause Distant Horizons background generation jobs during Rewind and let them continue when playback ends.
+- Keep initial terrain updates out of gameplay history, including writes into neighboring chunks.
+- Interpolate the player's position and view, preserve hotbar selection, and sync changed inventory data.
+- Restore dropped-item animation and the native death state of living entities during playback.
+
 ## 0.4.4-alpha
 
 - Delay unloading chunks needed by recent Rewind frames and release them through the normal chunk queue.
