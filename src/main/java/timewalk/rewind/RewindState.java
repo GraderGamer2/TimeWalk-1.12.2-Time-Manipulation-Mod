@@ -1,13 +1,12 @@
 package timewalk.rewind;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockEventData;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityList;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.inventory.ContainerChest;
-import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagByteArray;
 import net.minecraft.nbt.NBTTagCompound;
@@ -16,11 +15,9 @@ import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagLongArray;
 import net.minecraft.nbt.NBTTagString;
 import net.minecraft.network.play.server.SPacketChangeGameState;
-import net.minecraft.network.play.server.SPacketPlayerPosLook;
-import net.minecraft.network.play.server.SPacketSetExperience;
-import net.minecraft.potion.PotionEffect;
 import net.minecraft.network.play.server.SPacketTimeUpdate;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.tileentity.TileEntityChest;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
@@ -30,8 +27,8 @@ import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.storage.WorldInfo;
 import timewalk.mixin.DerivedWorldInfoAccess;
-import timewalk.mixin.EntityFireAccess;
 import timewalk.mixin.EntityLivingBaseAccess;
+import timewalk.mixin.EntityStateAccess;
 import timewalk.mixin.NbtLongArrayAccess;
 import timewalk.mixin.WorldAccess;
 import timewalk.mixin.WorldServerAccess;
@@ -39,9 +36,7 @@ import timewalk.world.DeferredUpdate;
 import timewalk.world.TemporalServer;
 
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,17 +45,44 @@ import java.util.UUID;
 import java.util.function.LongPredicate;
 
 final class RewindState {
-    private static final int BURNING_FLAG = 0;
+    static final int BURNING_FLAG = 0;
     static final String MODDED_BLOCK = "timewalk.history.modded_block";
     static final String MOUNT = "timewalk.history.mount";
     static final int MAX_ENTITIES = 2048;
     private static final int MAX_TILES = 4096;
     private static final int MAX_SCHEDULED = 16_384;
 
+    static final String TOPOLOGY = "timewalk.history.topology";
+    static final String CHUNK_CHANGED = "timewalk.history.chunk_changed";
+    static final String CHUNK_UNLOADED = "timewalk.history.chunk_unloaded";
+
     private RewindState() {}
 
-    static boolean isVanilla(ResourceLocation id) {
-        return id != null && "minecraft".equals(id.getNamespace());
+    static StateTag tileAt(WorldServer world, BlockPos pos) {
+        Chunk chunk = RewindState.loadedChunk(world, chunkKey(pos));
+        TileEntity tile = chunk == null ? null : chunk.getTileEntity(pos, Chunk.EnumCreateEntityType.CHECK);
+        return tile == null || tile.isInvalid() ? null : RewindState.tileTag(tile);
+    }
+
+    static Chunk requireChunk(WorldServer world, long key) {
+        Chunk chunk = RewindState.loadedChunk(world, key);
+        if (chunk == null) {
+            throw new Boundary(CHUNK_UNLOADED);
+        }
+        return chunk;
+    }
+
+    static BlockPos entityPosition(StateTag tag) {
+        var pos = tag.data().getTagList("Pos", 6);
+        if (pos.tagCount() != 3) {
+            throw new Boundary("timewalk.history.unsupported");
+        }
+        return new BlockPos(pos.getDoubleAt(0), pos.getDoubleAt(1), pos.getDoubleAt(2));
+    }
+
+    static boolean registered(Block block) {
+        ResourceLocation key = block.getRegistryName();
+        return key != null && Block.REGISTRY.getObject(key) == block;
     }
 
     static boolean records(Entity entity) {
@@ -86,31 +108,51 @@ final class RewindState {
     }
 
     static StateTag entityTag(Entity entity) {
+        return entityTag(entity, null);
+    }
+
+    private static StateTag entityTag(Entity entity, StateTag previous) {
         ResourceLocation id = EntityList.getKey(entity);
-        if (!isVanilla(id)) {
+        if (id == null || EntityList.getClass(id) != entity.getClass()) {
             throw new Boundary("timewalk.history.modded_entity");
         }
         NBTTagCompound nbt = entity.writeToNBT(new NBTTagCompound());
         // Each loaded entity is recorded separately. Keep riding links for validation.
+        if (!nbt.hasUniqueId("UUID") || !entity.getUniqueID().equals(nbt.getUniqueId("UUID"))
+            || nbt.getTagList("Pos", 6).tagCount() != 3 || nbt.getTagList("Rotation", 5).tagCount() != 2) {
+            throw new Boundary("timewalk.history.modded_entity");
+        }
         nbt.removeTag("Passengers");
         nbt.setString("id", id.toString());
-        nbt.setInteger("TimeWalkTicks", entity.ticksExisted);
-        nbt.setBoolean("TimeWalkBurning", ((EntityFireAccess) entity).timewalk$getFlag(BURNING_FLAG));
+        nbt.setBoolean("TimeWalkBurning", ((EntityStateAccess) entity).timewalk$getFlag(BURNING_FLAG));
         if (entity instanceof EntityLivingBase living) {
             nbt.setBoolean("TimeWalkHandledDeath", ((EntityLivingBaseAccess) living).timewalk$hasHandledDeath());
         }
-        return new StateTag(nbt, Mounts.capture(entity));
+        return StateTag.capture(nbt, Mounts.capture(entity), entity.ticksExisted, previous);
     }
 
     static void restoreBurningFlag(Entity entity, NBTTagCompound data) {
-        ((EntityFireAccess) entity).timewalk$setFlag(BURNING_FLAG, data.getBoolean("TimeWalkBurning"));
+        ((EntityStateAccess) entity).timewalk$setFlag(BURNING_FLAG, data.getBoolean("TimeWalkBurning"));
     }
 
     static StateTag tileTag(TileEntity tile) {
-        if (!isVanilla(TileEntity.getKey(tile.getClass()))) {
+        return tileTag(tile, null);
+    }
+
+    private static StateTag tileTag(TileEntity tile, StateTag previous) {
+        var key = TileEntity.getKey(tile.getClass());
+        if (key == null) {
             throw new Boundary("timewalk.history.modded_tile");
         }
-        return new StateTag(tile.writeToNBT(new NBTTagCompound()));
+        var data = tile.writeToNBT(previous != null && tile.getClass() == TileEntityChest.class
+            ? new ChestSnapshot(previous.data()) : new NBTTagCompound());
+        BlockPos pos = tile.getPos();
+        if (!key.toString().equals(data.getString("id")) || !data.hasKey("x", 3)
+            || !data.hasKey("y", 3) || !data.hasKey("z", 3) || pos.getX() != data.getInteger("x")
+            || pos.getY() != data.getInteger("y") || pos.getZ() != data.getInteger("z")) {
+            throw new Boundary("timewalk.history.modded_tile");
+        }
+        return StateTag.capture(data, Mounts.EMPTY, 0, previous);
     }
 
     record Mounts(UUID vehicle, List<UUID> passengers) {
@@ -135,23 +177,32 @@ final class RewindState {
         }
     }
 
-    record StateTag(NBTTagCompound data, Mounts mounts, long weight) {
-        StateTag(NBTTagCompound data) {
-            this(data, Mounts.EMPTY);
+    /** Only detached trees may be shared. Entity age changes even when all saved data is stable. */
+    record StateTag(NBTTagCompound data, Mounts mounts, long weight, int ticks) {
+        static StateTag player(NBTTagCompound data) {
+            return capture(data, Mounts.EMPTY, 0, null);
         }
 
-        StateTag(NBTTagCompound data, Mounts mounts) {
-            this(data, mounts, weightOf(data, 0) + (mounts.mounted() ? 64L + 24L * mounts.passengers().size() : 0));
+        static StateTag capture(NBTTagCompound data, Mounts mounts, int ticks, StateTag previous) {
+            if (previous != null && previous.mounts.equals(mounts) && data.equals(previous.data)) {
+                return ticks == previous.ticks ? previous : new StateTag(previous.data, mounts, previous.weight, ticks);
+            }
+            // Item tags, ForgeData and capability writers can point into the live world.
+            // Check the depth before copying, then keep the copy private to the recorder.
+            long size = weightOf(data, 0) + (mounts.mounted() ? 64L + 24L * mounts.passengers().size() : 0);
+            return new StateTag(data.copy(), mounts, size, ticks);
         }
     }
 
-    record Checkpoint(Map<WorldServer, WorldSnapshot> worlds, EntityPlayerMP player, StateTag playerTag) {
-        static Checkpoint capture(TemporalServer state, EntityPlayerMP player, LongPredicate visible, Budget budget) {
+    record Checkpoint(WorldServer world, WorldSnapshot snapshot, EntityPlayerMP player, StateTag playerTag) {
+        static Checkpoint capture(TemporalServer state, EntityPlayerMP player, LongPredicate visible,
+                                  Budget budget, Checkpoint previous) {
             WorldServer world = player.getServerWorld();
-            WorldSnapshot snapshot = WorldSnapshot.capture(state, world, visible, budget);
+            WorldSnapshot snapshot = WorldSnapshot.capture(state, world, visible, budget,
+                previous == null || previous.world() != world ? null : previous.snapshot());
             StateTag playerTag = PlayerSnapshot.capture(player);
             budget.retain(playerTag.weight());
-            return new Checkpoint(Map.of(world, snapshot), player, playerTag);
+            return new Checkpoint(world, snapshot, player, playerTag);
         }
     }
 
@@ -159,26 +210,28 @@ final class RewindState {
                          Long2ObjectOpenHashMap<StateTag> tiles,
                          List<NextTickListEntry> scheduled, List<BlockEventData> blockEvents,
                          List<DeferredUpdate> deferred) {
-        static WorldSnapshot capture(TemporalServer state, WorldServer world, LongPredicate visible, Budget budget) {
+        static WorldSnapshot capture(TemporalServer state, WorldServer world, LongPredicate visible, Budget budget,
+                                     WorldSnapshot previous) {
             if (((WorldAccess) world).getWeatherEffects().stream().anyMatch(entity -> visible.test(chunkKey(entity.getPosition())))) {
                 throw new Boundary("timewalk.history.unsupported");
             }
-            Map<UUID, StateTag> entities = new LinkedHashMap<>();
-            Set<UUID> loadedEntities = new HashSet<>();
+            Map<UUID, StateTag> entities = LinkedHashMap.newLinkedHashMap(previous == null ? 16 : previous.entities().size());
+            Set<UUID> loadedEntities = HashSet.newHashSet(world.loadedEntityList.size());
             for (Entity entity : world.loadedEntityList) {
                 if (!records(entity)) {
                     continue;
                 }
-                if (loadedEntities.add(entity.getUniqueID())) {
-                    budget.retain(48);
+                if (!loadedEntities.add(entity.getUniqueID())) {
+                    throw new Boundary("timewalk.history.state_changed");
                 }
+                budget.retain(48);
                 if (!visible.test(ChunkPos.asLong(MathHelper.floor(entity.posX) >> 4, MathHelper.floor(entity.posZ) >> 4))) {
                     continue;
                 }
                 if (entities.size() >= MAX_ENTITIES) {
                     throw new Boundary("timewalk.history.budget");
                 }
-                StateTag tag = entityTag(entity);
+                StateTag tag = entityTag(entity, previous == null ? null : previous.entities().get(entity.getUniqueID()));
                 budget.retain(tag.weight());
                 entities.put(entity.getUniqueID(), tag);
             }
@@ -187,7 +240,7 @@ final class RewindState {
                     throw new Boundary(MOUNT);
                 }
             }
-            Long2ObjectOpenHashMap<StateTag> tiles = new Long2ObjectOpenHashMap<>();
+            Long2ObjectOpenHashMap<StateTag> tiles = new Long2ObjectOpenHashMap<>(previous == null ? 16 : previous.tiles().size());
             for (TileEntity tile : world.loadedTileEntityList) {
                 var pos = tile.getPos();
                 if (tile.isInvalid() || !visible.test(chunkKey(pos))) {
@@ -196,39 +249,40 @@ final class RewindState {
                 if (tiles.size() >= MAX_TILES) {
                     throw new Boundary("timewalk.history.budget");
                 }
-                StateTag tag = tileTag(tile);
+                StateTag tag = tileTag(tile, previous == null ? null : previous.tiles().get(pos.toLong()));
                 budget.retain(tag.weight());
-                tiles.put(pos.toLong(), tag);
+                if (tiles.put(pos.toLong(), tag) != null) {
+                    throw new Boundary("timewalk.history.state_changed");
+                }
             }
-            List<BlockEventData> blockEvents = new ArrayList<>(BlockEvents.copy(world).stream()
-                .filter(event -> visible.test(chunkKey(event.getPosition()))).toList());
-            List<DeferredUpdate> deferred = new ArrayList<>(state.deferred(world).stream()
-                .filter(update -> visible.test(updateChunk(world, update))).toList());
-            if (blockEvents.size() > MAX_SCHEDULED) {
-                throw new Boundary("timewalk.history.budget");
+            List<BlockEventData> blockEvents = new ArrayList<>();
+            for (var event : BlockEvents.copy(world)) {
+                if (visible.test(chunkKey(event.getPosition()))) {
+                    checkUpdate(event.getBlock(), blockEvents.size());
+                    blockEvents.add(event);
+                }
             }
-            if (blockEvents.stream().anyMatch(event -> !isVanilla(event.getBlock().getRegistryName()))) {
-                throw new Boundary(MODDED_BLOCK);
-            }
-            List<NextTickListEntry> scheduled = new ArrayList<>();
-            for (NextTickListEntry tick : ((WorldServerAccess) world).getPendingTickListEntriesTreeSet()) {
-                if (!visible.test(chunkKey(tick.position))) {
+            List<DeferredUpdate> deferred = new ArrayList<>();
+            for (var update : state.deferred(world)) {
+                if (!visible.test(updateChunk(world, update))) {
                     continue;
                 }
-                if (!isVanilla(tick.getBlock().getRegistryName())) {
-                    throw new Boundary(MODDED_BLOCK);
-                }
-                if (scheduled.size() >= MAX_SCHEDULED) {
-                    throw new Boundary("timewalk.history.budget");
-                }
-                scheduled.add(tick);
-            }
-            for (DeferredUpdate update : deferred) {
-                if (update instanceof DeferredUpdate.Attack) {
+                if (!(update instanceof DeferredUpdate.Neighbor neighbor)) {
                     throw new Boundary("timewalk.history.unsupported");
                 }
-                if (update instanceof DeferredUpdate.Neighbor neighbor && !isVanilla(neighbor.block().getRegistryName())) {
-                    throw new Boundary(MODDED_BLOCK);
+                checkUpdate(neighbor.block(), deferred.size());
+                deferred.add(update);
+            }
+            var pending = ((WorldServerAccess) world).getPendingTickListEntriesTreeSet();
+            List<NextTickListEntry> scheduled = new ArrayList<>(Math.min(1024, pending.size()));
+            Block lastBlock = null;
+            for (NextTickListEntry tick : pending) {
+                if (visible.test(chunkKey(tick.position))) {
+                    if (lastBlock != tick.getBlock() || scheduled.size() >= MAX_SCHEDULED) {
+                        checkUpdate(tick.getBlock(), scheduled.size());
+                        lastBlock = tick.getBlock();
+                    }
+                    scheduled.add(tick);
                 }
             }
             budget.retain(128 + 64L * (scheduled.size() + blockEvents.size() + deferred.size()));
@@ -236,125 +290,12 @@ final class RewindState {
         }
     }
 
-    static final class PlayerSnapshot {
-        private PlayerSnapshot() {}
-
-        static StateTag capture(EntityPlayerMP player) {
-            if (!player.isEntityAlive() || player.isRiding() || player.isBeingRidden() || player.isPlayerSleeping()) {
-                throw new Boundary(MOUNT);
-            }
-            // A chest's durable inventory is recorded with its tile. Workbench output and arbitrary
-            // open containers can carry transient slots whose owners are not part of that snapshot.
-            if ((player.openContainer != player.inventoryContainer && !(player.openContainer instanceof ContainerChest))
-                || hasCraftingInputs(player)) {
-                throw new Boundary("timewalk.history.container");
-            }
-            NBTTagCompound tag = new NBTTagCompound();
-            tag.setTag("inventory", player.inventory.writeToNBT(new NBTTagList()));
-            tag.setTag("ender", player.getInventoryEnderChest().saveInventoryToNBT());
-            tag.setTag("cursor", player.inventory.getItemStack().writeToNBT(new NBTTagCompound()));
-            tag.setTag("effects", potionEffects(player));
-            tag.setFloat("health", player.getHealth());
-            tag.setFloat("absorption", player.getAbsorptionAmount());
-            tag.setInteger("air", player.getAir());
-            var fire = (EntityFireAccess) player;
-            tag.setInteger("fire", fire.timewalk$getFireTicks());
-            tag.setBoolean("TimeWalkBurning", fire.timewalk$getFlag(BURNING_FLAG));
-            tag.setFloat("xp", player.experience);
-            tag.setInteger("xpLevel", player.experienceLevel);
-            tag.setInteger("xpTotal", player.experienceTotal);
-            player.getFoodStats().writeNBT(tag);
-            tag.setDouble("x", player.posX);
-            tag.setDouble("y", player.posY);
-            tag.setDouble("z", player.posZ);
-            tag.setFloat("yaw", player.rotationYaw);
-            tag.setFloat("pitch", player.rotationPitch);
-            tag.setDouble("mx", player.motionX);
-            tag.setDouble("my", player.motionY);
-            tag.setDouble("mz", player.motionZ);
-            tag.setFloat("fall", player.fallDistance);
-            tag.setBoolean("ground", player.onGround);
-            return new StateTag(tag);
+    private static void checkUpdate(Block block, int count) {
+        if (count >= MAX_SCHEDULED) {
+            throw new Boundary("timewalk.history.budget");
         }
-
-        static boolean hasCraftingInputs(EntityPlayerMP player) {
-            var grid = ((net.minecraft.inventory.ContainerPlayer) player.inventoryContainer).craftMatrix;
-            for (int i = 0; i < grid.getSizeInventory(); i++) {
-                if (!grid.getStackInSlot(i).isEmpty()) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        static void apply(EntityPlayerMP player, StateTag snapshot, StateTag previous, boolean immune, Destination destination) {
-            var tag = snapshot.data();
-            var current = previous == null ? new NBTTagCompound() : previous.data();
-            boolean inventoryChanged = !tag.getTag("inventory").equals(current.getTag("inventory"));
-            boolean cursorChanged = !tag.getTag("cursor").equals(current.getTag("cursor"));
-            if (inventoryChanged) {
-                player.inventory.readFromNBT(tag.getTagList("inventory", 10));
-            }
-            if (!tag.getTag("ender").equals(current.getTag("ender"))) {
-                player.getInventoryEnderChest().loadInventoryFromNBT(tag.getTagList("ender", 10));
-            }
-            if (cursorChanged) {
-                player.inventory.setItemStack(new ItemStack(tag.getCompoundTag("cursor")));
-            }
-            NBTTagList effects = tag.getTagList("effects", 10);
-            if (!effects.equals(current.getTag("effects"))) {
-                player.clearActivePotions();
-                for (int index = 0; index < effects.tagCount(); index++) {
-                    PotionEffect effect = PotionEffect.readCustomPotionEffectFromNBT(effects.getCompoundTagAt(index));
-                    if (effect != null) {
-                        player.addPotionEffect(effect);
-                    }
-                }
-            }
-            player.setHealth(tag.getFloat("health"));
-            player.setAbsorptionAmount(tag.getFloat("absorption"));
-            player.setAir(tag.getInteger("air"));
-            ((EntityFireAccess) player).timewalk$setFireTicks(tag.getInteger("fire"));
-            restoreBurningFlag(player, tag);
-            player.getFoodStats().readNBT(tag);
-            boolean experienceChanged = previous == null || tag.getFloat("xp") != player.experience
-                || tag.getInteger("xpLevel") != player.experienceLevel || tag.getInteger("xpTotal") != player.experienceTotal;
-            if (experienceChanged) {
-                player.experience = tag.getFloat("xp");
-                player.experienceLevel = tag.getInteger("xpLevel");
-                player.experienceTotal = tag.getInteger("xpTotal");
-                player.connection.sendPacket(new SPacketSetExperience(player.experience, player.experienceTotal, player.experienceLevel));
-            }
-            if (!immune) {
-                player.motionX = tag.getDouble("mx");
-                player.motionY = tag.getDouble("my");
-                player.motionZ = tag.getDouble("mz");
-                player.fallDistance = tag.getFloat("fall");
-                player.onGround = tag.getBoolean("ground");
-            }
-            float yaw = tag.getFloat("yaw");
-            float pitch = tag.getFloat("pitch");
-            boolean relocated = destination.x() != player.posX || destination.y() != player.posY || destination.z() != player.posZ;
-            if (relocated || !immune && (yaw != player.rotationYaw || pitch != player.rotationPitch)) {
-                if (immune) {
-                    player.connection.setPlayerLocation(destination.x(), destination.y(), destination.z(), 0, 0,
-                        EnumSet.of(SPacketPlayerPosLook.EnumFlags.Y_ROT, SPacketPlayerPosLook.EnumFlags.X_ROT));
-                    player.fallDistance = 0;
-                } else {
-                    player.connection.setPlayerLocation(destination.x(), destination.y(), destination.z(), yaw, pitch, Set.of());
-                }
-            }
-            if (inventoryChanged || cursorChanged) {
-                player.sendContainerToPlayer(player.inventoryContainer);
-            }
-        }
-
-        private static NBTTagList potionEffects(EntityPlayerMP player) {
-            NBTTagList effects = new NBTTagList();
-            for (PotionEffect effect : player.getActivePotionEffects()) {
-                effects.appendTag(effect.writeCustomPotionEffectToNBT(new NBTTagCompound()));
-            }
-            return effects;
+        if (!registered(block)) {
+            throw new Boundary(MODDED_BLOCK);
         }
     }
 
@@ -416,32 +357,29 @@ final class RewindState {
     record ScheduledDelta(List<NextTickListEntry> removed, List<NextTickListEntry> added) {
         static ScheduledDelta between(List<NextTickListEntry> before, List<NextTickListEntry> after,
                                       Set<NextTickListEntry> initialTicks) {
-            if (before.size() == after.size()) {
-                int index = 0;
-                while (index < before.size() && before.get(index) == after.get(index)) {
-                    index++;
-                }
-                if (index == before.size()) {
-                    return new ScheduledDelta(List.of(), List.of());
-                }
-            }
-            List<NextTickListEntry> added = absentFrom(after, before);
-            added.removeIf(initialTicks::contains);
-            return new ScheduledDelta(absentFrom(before, after), added);
-        }
-
-        private static List<NextTickListEntry> absentFrom(List<NextTickListEntry> source, List<NextTickListEntry> other) {
-            Map<NextTickListEntry, Boolean> present = new IdentityHashMap<>();
-            for (NextTickListEntry tick : other) {
-                present.put(tick, Boolean.TRUE);
-            }
-            List<NextTickListEntry> difference = new ArrayList<>();
-            for (NextTickListEntry tick : source) {
-                if (!present.containsKey(tick)) {
-                    difference.add(tick);
+            // Filtering preserves TreeSet order, including the unique tick ID. equals()
+            // only sees block and position, so a reschedule must compare by identity.
+            int old = 0;
+            int next = 0;
+            List<NextTickListEntry> removed = new ArrayList<>();
+            List<NextTickListEntry> added = new ArrayList<>();
+            while (old < before.size() || next < after.size()) {
+                var a = old < before.size() ? before.get(old) : null;
+                var b = next < after.size() ? after.get(next) : null;
+                if (a == b) {
+                    old++;
+                    next++;
+                } else if (b == null || a != null && a.compareTo(b) <= 0) {
+                    removed.add(a);
+                    old++;
+                } else {
+                    if (!initialTicks.contains(b)) {
+                        added.add(b);
+                    }
+                    next++;
                 }
             }
-            return difference;
+            return new ScheduledDelta(removed, added);
         }
 
         void apply(WorldServer world, boolean reverse) {
