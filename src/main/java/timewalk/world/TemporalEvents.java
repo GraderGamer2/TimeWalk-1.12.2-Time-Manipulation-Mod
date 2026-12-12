@@ -103,6 +103,16 @@ public final class TemporalEvents {
     }
 
     @SubscribeEvent
+    public void containerOpened(net.minecraftforge.event.entity.player.PlayerContainerEvent.Open event) {
+        if (event.getEntityPlayer() instanceof EntityPlayerMP player) {
+            var state = TimeWalk.worldState(player.world);
+            if (state != null) {
+                state.rewind().containerOpened(player);
+            }
+        }
+    }
+
+    @SubscribeEvent
     public void playerDies(LivingDeathEvent event) {
         if (event.getEntityLiving() instanceof EntityPlayerMP player) {
             playerLeavesWorld(player);

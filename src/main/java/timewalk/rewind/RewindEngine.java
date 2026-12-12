@@ -125,6 +125,12 @@ public final class RewindEngine {
         }
     }
 
+    public void containerOpened(EntityPlayerMP player) {
+        if (player.openContainer != player.inventoryContainer && !PlayerSnapshot.isLocalChest(player)) {
+            boundary("timewalk.history.container");
+        }
+    }
+
     public void chunkSent(PlayerChunkMapEntry entry) {
         Chunk chunk = entry.getChunk();
         if (chunk == null) {
@@ -417,6 +423,8 @@ public final class RewindEngine {
             finishPopulation(work);
         } catch (Boundary invalid) {
             boundary(invalid.key);
+        } catch (RuntimeException failure) {
+            captureFailure(failure);
         }
     }
 
@@ -531,18 +539,23 @@ public final class RewindEngine {
         } catch (Boundary invalid) {
             population.tracking = false;
             boundary(invalid.key);
+        } catch (RuntimeException failure) {
+            population.tracking = false;
+            captureFailure(failure);
         }
     }
+
+    private enum Capture { TICK, FLUSH, BASELINE }
 
     public void record() {
         if (retryTicks > 0) {
             retryTicks--;
             return;
         }
-        record(System.nanoTime(), true);
+        record(System.nanoTime(), Capture.TICK);
     }
 
-    private void record(long now, boolean append) {
+    private void record(long now, Capture capture) {
         if (closed) {
             return;
         }
@@ -561,16 +574,16 @@ public final class RewindEngine {
                 return;
             }
             Checkpoint next = Checkpoint.capture(state, player, key -> isObserved(observedWorld, key), new Budget(budget / 8), baseline);
-            if (append && baseline != null) {
+            if (capture != Capture.BASELINE && baseline != null) {
                 if (next.player() != baseline.player() || next.world() != baseline.world()) {
                     boundary(TOPOLOGY);
                 } else {
                     reconcileEntityScope(observedWorld, baseline.snapshot(), next.snapshot());
                     RewindFrame frame = RewindFrame.between(baseline, next, blocks, initialTicks);
-                    if (history.add(frame, now, frame.weight(), budget * 3 / 4)) {
-                        reason = EMPTY;
-                    } else {
-                        reason = "timewalk.history.budget";
+                    // A click between ticks must not create a playable but empty frame.
+                    if (capture == Capture.TICK || frame.hasChanges(next.playerTag())) {
+                        reason = history.add(frame, now, frame.weight(), budget * 3 / 4)
+                            ? EMPTY : "timewalk.history.budget";
                     }
                 }
             }
@@ -613,7 +626,7 @@ public final class RewindEngine {
         }
         long now = System.nanoTime();
         // Cover jobs that ran after the last completed server tick before suspending forward ticks.
-        record(now, true);
+        record(now, Capture.FLUSH);
         history.expire(now);
         TimeWalk.LOG.debug("Rewind requested with {} recorded frames ({})", history.size(), reason);
         if (!available()) {
@@ -664,7 +677,7 @@ public final class RewindEngine {
         validating = true;
         try {
             reverse = playback.prepare(frame, player, immune, true, null);
-            currentPlayer = PlayerSnapshot.capture(player);
+            currentPlayer = PlayerSnapshot.capture(player, null);
         } catch (Boundary invalid) {
             boundary(invalid.key);
             return false;
@@ -703,7 +716,7 @@ public final class RewindEngine {
         preparation = null;
         baseline = null;
         clearFrameChanges();
-        record(System.nanoTime(), false);
+        record(System.nanoTime(), Capture.BASELINE);
     }
 
     public void close() {

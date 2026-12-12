@@ -6,8 +6,14 @@ plugins {
 group = 'timewalk'
 version = mod_version
 
+// Explicit development build. The probe is a separate mod loaded alongside the release.
+def probeOnly = providers.gradleProperty('timewalkProbe').isPresent()
+if (probeOnly) {
+    sourceSets.main.java.srcDir('tools/benchmark')
+}
+
 base {
-    archivesName = 'timewalk'
+    archivesName = probeOnly ? 'timewalkprobe' : 'timewalk'
 }
 
 java {
@@ -47,9 +53,14 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 
 jar {
-    manifest.attributes('MixinConfigs': 'timewalk.mixins.json')
-    from('LICENSE') {
-        rename { 'LICENSE-TimeWalk' }
+    if (probeOnly) {
+        include 'timewalkprobe/**'
+    } else {
+        exclude 'timewalkprobe/**'
+        manifest.attributes('MixinConfigs': 'timewalk.mixins.json')
+        from('LICENSE') {
+            rename { 'LICENSE-TimeWalk' }
+        }
     }
 }
 
@@ -72,4 +83,15 @@ cleanroom {
             }
         }
     }
+}
+
+tasks.register('benchmarkQueue', JavaExec) {
+    group = 'verification'
+    description = 'Measure scheduled tick differences without launching a client'
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'timewalk.rewind.QueueBenchmark'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    minHeapSize = '512m'
+    maxHeapSize = '512m'
 }

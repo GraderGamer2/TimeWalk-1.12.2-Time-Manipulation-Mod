@@ -69,6 +69,27 @@ public final class TimeWalk {
         return active != null && active.server() == server ? active : null;
     }
 
+    /** Shared ledgers can own the other side of a local inventory or entity change. */
+    public static void savedDataChanged(String name) {
+        if ("universalcoins".equals(name) || "advancedRocketryWirelessNetworks".equals(name)
+            || "mocreatures".equals(name)) {
+            TemporalServer active = state;
+            if (active != null && active.server().isCallingFromMinecraftThread()) {
+                active.rewind().boundary("timewalk.history.external");
+            }
+        }
+    }
+
+    /** Ordinary ticks need no per-entity or per-tile dimension registry lookup. */
+    public static TemporalServer controlledWorld(World world) {
+        TemporalServer active = state;
+        if (active == null || !(world instanceof WorldServer) || !active.server().isCallingFromMinecraftThread()
+            || active.mode() == timewalk.engine.TemporalMode.NORMAL) {
+            return null;
+        }
+        return worldState(world);
+    }
+
     public static TemporalServer worldState(World world) {
         if (!(world instanceof WorldServer serverWorld)) {
             return null;

@@ -24,17 +24,22 @@ import static timewalk.rewind.RewindState.restoreBurningFlag;
 final class PlayerSnapshot {
     private PlayerSnapshot() {}
 
-    static StateTag capture(EntityPlayerMP player) {
+    static StateTag capture(EntityPlayerMP player, StateTag previous) {
         if (!player.isEntityAlive() || player.isRiding() || player.isBeingRidden() || player.isPlayerSleeping()) {
             throw new Boundary(MOUNT);
         }
         // A chest's durable inventory is recorded with its tile. Workbench output and arbitrary
         // open containers can carry transient slots whose owners are not part of that snapshot.
-        if ((player.openContainer != player.inventoryContainer && !(player.openContainer instanceof ContainerChest))
+        if ((player.openContainer != player.inventoryContainer && !isLocalChest(player))
             || hasCraftingInputs(player)) {
             throw new Boundary("timewalk.history.container");
         }
         NBTTagCompound tag = new NBTTagCompound();
+        var research = player.getEntityData().getTag("universalcoins:research");
+        if (research != null) {
+            // A transaction marker only. Replaying a purchase also requires the account ledger.
+            tag.setTag("research", research);
+        }
         tag.setTag("inventory", player.inventory.writeToNBT(new NBTTagList()));
         tag.setTag("ender", player.getInventoryEnderChest().saveInventoryToNBT());
         tag.setTag("cursor", player.inventory.getItemStack().writeToNBT(new NBTTagCompound()));
@@ -63,11 +68,24 @@ final class PlayerSnapshot {
         tag.setDouble("mz", player.motionZ);
         tag.setFloat("fall", player.fallDistance);
         tag.setBoolean("ground", player.onGround);
-        return StateTag.player(tag);
+        return StateTag.player(tag, previous);
+    }
+
+    static boolean isLocalChest(EntityPlayerMP player) {
+        if (player.openContainer == null || player.openContainer.getClass() != ContainerChest.class) {
+            return false;
+        }
+        var inventory = ((ContainerChest) player.openContainer).getLowerChestInventory();
+        return inventory instanceof net.minecraft.tileentity.TileEntityChest
+            || inventory instanceof net.minecraft.inventory.InventoryLargeChest
+            || inventory == player.getInventoryEnderChest();
     }
 
     static boolean hasCraftingInputs(EntityPlayerMP player) {
-        var grid = ((net.minecraft.inventory.ContainerPlayer) player.inventoryContainer).craftMatrix;
+        if (!(player.inventoryContainer instanceof net.minecraft.inventory.ContainerPlayer container)) {
+            return true;
+        }
+        var grid = container.craftMatrix;
         for (int i = 0; i < grid.getSizeInventory(); i++) {
             if (!grid.getStackInSlot(i).isEmpty()) {
                 return true;

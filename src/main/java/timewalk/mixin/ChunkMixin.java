@@ -65,7 +65,7 @@ abstract class ChunkMixin implements ChunkHistoryAccess {
 
     @Unique
     private static RewindEngine timewalk$engine(World world) {
-        var state = TimeWalk.worldState(world);
+        var state = TimeWalk.controlledWorld(world);
         return state == null ? null : state.rewind();
     }
 
@@ -74,7 +74,8 @@ abstract class ChunkMixin implements ChunkHistoryAccess {
     private void timewalk$recordBlock(BlockPos pos, IBlockState block, CallbackInfoReturnable<IBlockState> cir) {
         var chunk = (Chunk) (Object) this;
         World world = chunk.getWorld();
-        var rewind = timewalk$engine(world);
+        var state = TimeWalk.worldState(world);
+        var rewind = state == null ? null : state.rewind();
         if (rewind != null && chunk.isLoaded() && (rewind.isRecording() || rewind.isPopulating())) {
             rewind.blockChanged(chunk, pos, chunk.getBlockState(pos), block);
         }
@@ -84,7 +85,7 @@ abstract class ChunkMixin implements ChunkHistoryAccess {
     private void timewalk$preventLiveMutation(BlockPos pos, IBlockState block, CallbackInfoReturnable<IBlockState> cir) {
         var chunk = (Chunk) (Object) this;
         if (chunk.isLoaded() && chunk.getWorld() instanceof WorldServer world) {
-            var state = TimeWalk.worldState(world);
+            var state = TimeWalk.controlledWorld(world);
             if (state != null && state.rewind().blocksLiveWrite(world, pos)) {
                 cir.setReturnValue(null);
             }

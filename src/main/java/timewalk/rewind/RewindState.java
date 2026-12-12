@@ -179,8 +179,8 @@ final class RewindState {
 
     /** Only detached trees may be shared. Entity age changes even when all saved data is stable. */
     record StateTag(NBTTagCompound data, Mounts mounts, long weight, int ticks) {
-        static StateTag player(NBTTagCompound data) {
-            return capture(data, Mounts.EMPTY, 0, null);
+        static StateTag player(NBTTagCompound data, StateTag previous) {
+            return capture(data, Mounts.EMPTY, 0, previous);
         }
 
         static StateTag capture(NBTTagCompound data, Mounts mounts, int ticks, StateTag previous) {
@@ -200,7 +200,8 @@ final class RewindState {
             WorldServer world = player.getServerWorld();
             WorldSnapshot snapshot = WorldSnapshot.capture(state, world, visible, budget,
                 previous == null || previous.world() != world ? null : previous.snapshot());
-            StateTag playerTag = PlayerSnapshot.capture(player);
+            StateTag playerTag = PlayerSnapshot.capture(player,
+                previous != null && previous.player() == player ? previous.playerTag() : null);
             budget.retain(playerTag.weight());
             return new Checkpoint(world, snapshot, player, playerTag);
         }
@@ -355,12 +356,21 @@ final class RewindState {
     }
 
     record ScheduledDelta(List<NextTickListEntry> removed, List<NextTickListEntry> added) {
+        private static final ScheduledDelta EMPTY = new ScheduledDelta(List.of(), List.of());
+
         static ScheduledDelta between(List<NextTickListEntry> before, List<NextTickListEntry> after,
                                       Set<NextTickListEntry> initialTicks) {
             // Filtering preserves TreeSet order, including the unique tick ID. equals()
             // only sees block and position, so a reschedule must compare by identity.
+            int shared = Math.min(before.size(), after.size());
             int old = 0;
-            int next = 0;
+            while (old < shared && before.get(old) == after.get(old)) {
+                old++;
+            }
+            if (old == before.size() && old == after.size()) {
+                return EMPTY;
+            }
+            int next = old;
             List<NextTickListEntry> removed = new ArrayList<>();
             List<NextTickListEntry> added = new ArrayList<>();
             while (old < before.size() || next < after.size()) {

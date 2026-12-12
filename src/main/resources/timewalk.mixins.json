@@ -19,6 +19,7 @@
     "PlayerChunkMapEntryMixin",
     "WorldAccess",
     "WorldMixin",
+    "WorldSavedDataMixin",
     "WorldServerAccess",
     "WorldServerMixin"
   ],
@@ -28,6 +29,7 @@
     "MinecraftMixin",
     "NetHandlerPlayClientMixin",
     "ParticleManagerMixin",
+    "ParticleItemPickupMixin",
     "PlayerControllerAccess",
     "RenderEntityItemMixin",
     "RenderManagerMixin",

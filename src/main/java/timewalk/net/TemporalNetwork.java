@@ -73,7 +73,8 @@ public final class TemporalNetwork {
             WorldServer world = player.getServerWorld();
             world.addScheduledTask(() -> {
                 TemporalServer state = TimeWalk.state(world.getMinecraftServer());
-                if (state != null && state.server().getPlayerList().getPlayerByUUID(player.getUniqueID()) == player) {
+                if (state != null && player.getServerWorld() == world
+                    && state.server().getPlayerList().getPlayerByUUID(player.getUniqueID()) == player) {
                     state.useWatch(player, message.action);
                 }
             });
@@ -105,9 +106,16 @@ public final class TemporalNetwork {
 
         @Override
         public void fromBytes(ByteBuf buf) {
+            if (!buf.isReadable(5)) {
+                return;
+            }
             int id = buf.readUnsignedByte();
+            boolean hasOwner = buf.readBoolean();
+            if (hasOwner && !buf.isReadable(19)) {
+                return;
+            }
             mode = id < MODES.length ? MODES[id] : TemporalMode.NORMAL;
-            if (buf.readBoolean()) {
+            if (hasOwner) {
                 owner = new UUID(buf.readLong(), buf.readLong());
             }
             immune = buf.readBoolean();

@@ -29,7 +29,7 @@ abstract class WorldMixin {
 
     @Unique
     private TemporalServer timewalk$server() {
-        return TimeWalk.worldState(timewalk$world());
+        return TimeWalk.controlledWorld(timewalk$world());
     }
 
     @Unique

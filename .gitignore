@@ -6,3 +6,5 @@ build/
 run/
 runs/
 out/
+
+logs/

@@ -37,6 +37,9 @@ import static timewalk.rewind.RewindState.requireChunk;
 record RewindFrame(WorldDelta delta, StateTag playerBefore, long playerChunk, long weight) {
     static RewindFrame between(Checkpoint before, Checkpoint after, Long2ObjectOpenHashMap<BlockBefore> dirtyBlocks,
                                Set<NextTickListEntry> initialTicks) {
+        if (!java.util.Objects.equals(before.playerTag().data().getTag("research"), after.playerTag().data().getTag("research"))) {
+            throw new Boundary("timewalk.history.external");
+        }
         if (!before.playerTag().data().getCompoundTag("ForgeCaps").getKeySet()
             .equals(after.playerTag().data().getCompoundTag("ForgeCaps").getKeySet())) {
             throw new Boundary("timewalk.history.unsupported");
@@ -45,6 +48,13 @@ record RewindFrame(WorldDelta delta, StateTag playerBefore, long playerChunk, lo
         var player = before.playerTag().data();
         long playerChunk = chunkKey(new BlockPos(player.getDouble("x"), player.getDouble("y"), player.getDouble("z")));
         return new RewindFrame(delta, before.playerTag(), playerChunk, 128 + before.playerTag().weight() + delta.weight());
+    }
+
+    boolean hasChanges(StateTag playerAfter) {
+        return !playerBefore.equals(playerAfter) || !delta.clock().before().equals(delta.clock().after())
+            || !delta.blocks().isEmpty() || !delta.entities().isEmpty() || !delta.tiles().isEmpty()
+            || !delta.scheduled().removed().isEmpty() || !delta.scheduled().added().isEmpty()
+            || delta.blockEvents().differs() || delta.deferred().differs();
     }
 
     boolean needsChunk(WorldServer world, long key, boolean includePlayer) {

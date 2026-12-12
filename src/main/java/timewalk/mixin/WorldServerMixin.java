@@ -69,6 +69,6 @@ abstract class WorldServerMixin {
 
     @Unique
     private TemporalServer timewalk$state() {
-        return TimeWalk.worldState((WorldServer) (Object) this);
+        return TimeWalk.controlledWorld((WorldServer) (Object) this);
     }
 }

@@ -20,6 +20,7 @@ timewalk.history.empty=Rewind needs a little recorded time. Try again in a momen
 timewalk.history.modded_block=Rewind history restarted at an unregistered block.
 timewalk.history.modded_entity=Rewind reached an entity without a restorable save record.
 timewalk.history.modded_tile=Rewind reached a block entity without a restorable save record.
+timewalk.history.external=Rewind history restarted after a change to shared mod data.
 timewalk.history.session=Rewind is available in single-player worlds only.
 timewalk.history.container=Close the container and empty the cursor and crafting slots before rewinding.
 timewalk.history.mount=Rewind is unavailable across riding and sleeping transitions.

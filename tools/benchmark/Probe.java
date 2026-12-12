@@ -254,12 +254,60 @@ public final class Probe {
             case 735 -> activate(TemporalMode.REWINDING);
             case 835 -> {
                 log("heater restored=" + world.getTileEntity(tile) + " thirst=" + thirst() + " play=" + play);
+                if (ForgeRegistries.ITEMS.getKeys().stream().anyMatch(key -> "universalcoins".equals(key.getNamespace()))) {
+                    var data = Class.forName("universalcoins.util.UCWorldData").getMethod("getInstance").invoke(null);
+                    ((net.minecraft.world.storage.WorldSavedData) data).markDirty();
+                    log("ledger available=" + state.rewind().available() + " reason=" + state.rewind().reason());
+                }
+            }
+            case 840 -> checkExternal("drzhark.mocreatures.entity.tameable.MoCPetMapData", "mocreatures");
+            case 845 -> checkExternal("zmaster587.advancedRocketry.wirelessdata.WirelessNetworkSavedData",
+                "advancedRocketryWirelessNetworks");
+            case 850 -> {
+                log("recovered=" + state.rewind().available());
+                TimeWalkConfig.stop.durationSeconds = 1;
+                activate(TemporalMode.STOPPED);
+            }
+            case 870 -> {
+                log("timed stop end=" + state.mode());
+                state.rewind().resetView();
+                play = prepare = 0;
+            }
+            case 895 -> {
+                var pig = pigs.get(2);
+                pig.setHealth(0);
+                var chest = (TileEntityChest) world.getTileEntity(chests.get(1));
+                chest.getStackInSlot(8).shrink(4);
+                chest.setInventorySlotContents(4, ItemStack.EMPTY);
+            }
+            case 940 -> {
+                log("dead pig removed=" + (world.getEntityFromUuid(pigs.get(2).getUniqueID()) == null));
+                activate(TemporalMode.REWINDING);
+            }
+            case 1040 -> {
+                var pig = (EntityPig) world.getEntityFromUuid(pigs.get(2).getUniqueID());
+                var chest = (TileEntityChest) world.getTileEntity(chests.get(1));
+                log("revived=" + (pig != null && pig.isEntityAlive() && pig.deathTime == 0)
+                    + " counts=" + chest.getStackInSlot(8).getCount() + "," + chest.getStackInSlot(4).getCount()
+                    + " play=" + play);
                 done = true;
             }
         }
         if (t >= 151 && bench < WARM + N) measure();
         if (state.mode() == TemporalMode.PREPARING_REWIND) prepare++;
         if (state.mode() == TemporalMode.REWINDING) play++;
+    }
+
+    private void checkExternal(String type, String key) throws ReflectiveOperationException {
+        log("recovered=" + state.rewind().available());
+        try {
+            // Isolated test object. Exercise the dirty notification without writing any account or network.
+            var data = (net.minecraft.world.storage.WorldSavedData) Class.forName(type).getConstructor(String.class).newInstance(key);
+            data.markDirty();
+            log(key + " available=" + state.rewind().available() + " reason=" + state.rewind().reason());
+        } catch (ClassNotFoundException absent) {
+            log(key + " missing");
+        }
     }
 
     private int thirst() {

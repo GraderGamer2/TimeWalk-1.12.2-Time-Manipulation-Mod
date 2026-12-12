@@ -2,6 +2,7 @@ package timewalk.client;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
+import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.item.EntityItem;
@@ -25,15 +26,21 @@ import timewalk.net.TemporalNetwork;
 
 public final class ClientProxy extends CommonProxy {
     private TemporalNetwork.Status status = new TemporalNetwork.Status();
+    private String label;
+    private boolean showingSelection;
 
     @Override
     public void preInit() {
         MinecraftForge.EVENT_BUS.register(this);
+        if (Minecraft.getMinecraft().getResourceManager() instanceof IReloadableResourceManager resources) {
+            resources.registerReloadListener(manager -> label = null);
+        }
     }
 
     @Override
     public void onStatus(TemporalNetwork.Status status) {
         this.status = status;
+        label = null;
         ClientTimeline.accept(status);
     }
 
@@ -116,7 +123,10 @@ public final class ClientProxy extends CommonProxy {
         if (!holdingWatch && status.mode == TemporalMode.NORMAL) {
             return;
         }
-        String label = watchLabel(holdingWatch);
+        if (label == null || holdingWatch != showingSelection) {
+            label = watchLabel(holdingWatch);
+            showingSelection = holdingWatch;
+        }
         int width = game.fontRenderer.getStringWidth(label);
         int x = (event.getResolution().getScaledWidth() - width) / 2;
         int y = event.getResolution().getScaledHeight() - 84;
