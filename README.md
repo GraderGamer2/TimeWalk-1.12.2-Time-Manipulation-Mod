@@ -4,7 +4,7 @@ TimeWalk is a Minecraft 1.12.2 mod for Cleanroom. It changes when the world simu
 
 ## Play
 
-Use Cleanroom 0.7.17-alpha with Java 25. Put `timewalk-0.4.6-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
+Use Cleanroom 0.7.17-alpha with Java 25. Back up the world before testing. Remove any older TimeWalk JAR and put `timewalk-0.5.0-alpha.jar` in the instance's `mods` folder. The build produces an `-mcp.jar` for development. Install the JAR whose name ends at `-alpha.jar`.
 
 Hold the Magic Pocket Watch in your main hand, or in your offhand with your main hand empty.
 
@@ -35,10 +35,14 @@ The host controls time in an integrated server. A dedicated server can enable le
 
 Rewind can run in single-player with other mods installed. It restores recorded vanilla blocks, supported entities and tile inventories, scheduled ticks, world time, weather, dropped items and player inventory. This includes fire placement, extinguishing, the native fire spread countdowns and entity burn timers. The history covers nearby chunks that the server recently sent to the player and runs up to ten seconds or 200 frames. Distant terrain can generate during preparation and playback. TimeWalk delays unloading chunks that recent frames need. If a chunk becomes unavailable, Rewind can play the newer complete frames.
 
-Modded mobs, modded block entities and unsupported modded block changes in the recorded area can interrupt capture. Vanilla mobs can rewind together while their riding relationships stay the same. Mount changes, player riding or sleeping, death, commands and incomplete transactions can reset the timeline. Client particles can freeze and slow. Reverse particles, reverse audio, modded storage networks and Forge-only support are development targets.
+Registered modded blocks, mobs and block entities can now rewind through their normal save data. TimeWalk also records serialized player capabilities, including Simple Difficulty thirst. The [pack tests and benchmarks](docs/BENCHMARKS.md) list the combinations tested. Mods can keep other data elsewhere, so test important saves on a copy.
+
+Close open containers and clear the cursor and crafting slots before rewinding. Shared accounts, pet records and wireless networks can change outside the recorded area. TimeWalk restarts recording at known writes to these resources. Changes to riding links, sleeping, player death, commands, missing save data and unsupported containers can also cut history short.
+
+The default history budget is 256 MiB. A 512 MiB setting can help in dense areas when memory limits shorten the recording. Both settings keep the ten-second and 200-frame limits. Increasing the budget cannot restore a missing chunk or cross a shared transaction.
 
 ## Build
 
 Run `./gradlew build` with JDK 25. The wrapper pins Gradle 9.8.1. The build uses CleanroomGradle and emits the installable JAR in `build/libs/`. Run `./gradlew runClient` for an isolated development instance.
 
-[Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+[Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Benchmarks](docs/BENCHMARKS.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)

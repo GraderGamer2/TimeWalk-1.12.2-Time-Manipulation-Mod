@@ -39,7 +39,9 @@ import timewalk.world.TemporalServer;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /** Isolated integration test. Never package this mod inside TimeWalk. */
@@ -52,11 +54,16 @@ public final class Probe {
     private final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     private volatile String testFolder;
     private volatile boolean done;
+    private volatile UUID clientPig;
+    private boolean checkedTemperature;
     private int tick, prepare, play, bench;
     private long start;
     private BlockPos origin, fire, edit, tile;
     private EntityLiving mob;
     private UUID dropped;
+    private UUID minedDrop;
+    private Set<Long> loadedBefore;
+    private boolean clearedWhileRewinding;
     private EntityPlayerMP player;
     private WorldServer world;
     private TemporalServer state;
@@ -77,6 +84,19 @@ public final class Probe {
             testFolder = "Probe-" + UUID.randomUUID();
             mc.launchIntegratedServer(testFolder, "TimeWalk test",
                 new WorldSettings(86420312L, GameType.CREATIVE, false, false, WorldType.FLAT).enableCommands());
+        }
+        var check = clientPig;
+        if (check != null && mc.world != null) {
+            EntityPig pig = null;
+            for (var entity : mc.world.loadedEntityList) {
+                if (entity instanceof EntityPig found && check.equals(entity.getUniqueID())) {
+                    pig = found;
+                    break;
+                }
+            }
+            log("client revived=" + (pig != null && pig.isEntityAlive() && pig.deathTime == 0)
+                + " deathTime=" + (pig == null ? "absent" : pig.deathTime));
+            clientPig = null;
         }
         if (done) mc.shutdown();
     }
@@ -210,7 +230,10 @@ public final class Probe {
             case 480 -> {
                 report("vanilla", pigs.getFirst());
                 var bunny = new ResourceLocation("mocreatures", "bunny");
-                if (!ForgeRegistries.ENTITIES.containsKey(bunny)) {
+                if (!ForgeRegistries.ENTITIES.containsKey(bunny)
+                    || !ForgeRegistries.BLOCKS.containsKey(new ResourceLocation("simpledifficulty", "heater"))
+                    || !ForgeRegistries.BLOCKS.containsKey(new ResourceLocation("simpledifficulty", "campfire"))) {
+                    log("Modded fixtures missing, stopping after vanilla test");
                     done = true;
                     return;
                 }
@@ -237,10 +260,13 @@ public final class Probe {
             }
             case 675 -> {
                 report("modded", mob);
-                log("returned=" + (Math.abs(player.posX - oldX) < 0.01));
+                log("returned=" + (Math.abs(player.posX - oldX) < 0.01) + " campfire=" + world.getBlockState(tile)
+                    + " scheduled=" + world.isUpdateScheduled(tile, ForgeRegistries.BLOCKS.getValue(
+                        new ResourceLocation("simpledifficulty", "campfire"))));
                 world.setBlockState(tile, ForgeRegistries.BLOCKS.getValue(
                     new ResourceLocation("simpledifficulty", "heater")).getDefaultState());
-                log("heater=" + world.getTileEntity(tile));
+                world.getTileEntity(tile).getTileData().setInteger("probe", 123);
+                log("heater=" + world.getTileEntity(tile) + " thirst=" + thirst() + " temperature=" + temperature());
                 state.rewind().resetView();
             }
             case 715 -> {
@@ -249,11 +275,15 @@ public final class Probe {
                 var api = Class.forName("com.charles445.simpledifficulty.api.SDCapabilities");
                 var thirst = api.getMethod("getThirstData", net.minecraft.entity.player.EntityPlayer.class).invoke(null, player);
                 thirst.getClass().getMethod("setThirstLevel", int.class).invoke(thirst, 6);
-                log("thirst changed=" + thirst());
+                var temp = temperatureData();
+                temp.getClass().getMethod("setTemperatureLevel", int.class).invoke(temp, 7);
+                log("thirst changed=" + thirst() + " temperature=" + temperature());
             }
             case 735 -> activate(TemporalMode.REWINDING);
             case 835 -> {
-                log("heater restored=" + world.getTileEntity(tile) + " thirst=" + thirst() + " play=" + play);
+                var heater = world.getTileEntity(tile);
+                log("heater restored=" + heater + " stored=" + (heater == null ? 0 : heater.getTileData().getInteger("probe"))
+                    + " thirst=" + thirst() + " play=" + play);
                 if (ForgeRegistries.ITEMS.getKeys().stream().anyMatch(key -> "universalcoins".equals(key.getNamespace()))) {
                     var data = Class.forName("universalcoins.util.UCWorldData").getMethod("getInstance").invoke(null);
                     ((net.minecraft.world.storage.WorldSavedData) data).markDirty();
@@ -290,12 +320,86 @@ public final class Probe {
                 log("revived=" + (pig != null && pig.isEntityAlive() && pig.deathTime == 0)
                     + " counts=" + chest.getStackInSlot(8).getCount() + "," + chest.getStackInSlot(4).getCount()
                     + " play=" + play);
+                clientPig = pigs.get(2).getUniqueID();
+            }
+            case 1080 -> {
+                if (clientPig != null) throw new IllegalStateException("Client did not check the revived pig");
+                player.setGameType(GameType.SURVIVAL);
+                // Keep the mined drop away from the restored flames and the player's pickup radius.
+                world.setBlockToAir(fire);
+                edit = origin.add(-4, 0, 0);
+                player.inventory.setInventorySlotContents(1, new ItemStack(Items.DIAMOND_PICKAXE));
+                world.setBlockState(edit, Blocks.STONE.getDefaultState());
+                oldX = player.posX;
+                loadedBefore = new HashSet<>(world.getChunkProvider().loadedChunks.keySet());
+                state.rewind().resetView();
+                play = prepare = 0;
+            }
+            case 1110 -> {
+                player.inventory.currentItem = 1;
+                var existing = cobblestoneDrops();
+                boolean mined = player.interactionManager.tryHarvestBlock(edit);
+                var spawned = cobblestoneDrops();
+                spawned.removeAll(existing);
+                if (spawned.size() == 1) minedDrop = spawned.iterator().next();
+                log("mined=" + mined + " drop=" + (minedDrop != null) + " damage="
+                    + player.inventory.getStackInSlot(1).getItemDamage());
+                player.inventory.currentItem = 0;
+                player.connection.setPlayerLocation(oldX + 48, player.posY, player.posZ, 0, 0);
+            }
+            case 1150 -> {
+                var added = new HashSet<>(world.getChunkProvider().loadedChunks.keySet());
+                added.removeAll(loadedBefore);
+                log("cobblestone drops=" + cobblestoneDrops().size() + " pickedUp="
+                    + player.inventory.hasItemStack(new ItemStack(Blocks.COBBLESTONE)));
+                log("travel=" + (player.posX - oldX) + " loaded=" + loadedBefore.size() + "->"
+                    + world.getChunkProvider().loadedChunks.size() + " new=" + added.size()
+                    + " tracked=" + (minedDrop != null && world.getEntityFromUuid(minedDrop) != null));
+                activate(TemporalMode.REWINDING);
+            }
+            case 1250 -> {
+                log("mining restored=" + (world.getBlockState(edit).getBlock() == Blocks.STONE)
+                    + " damage=" + player.inventory.getStackInSlot(1).getItemDamage()
+                    + " dropGone=" + (minedDrop != null && world.getEntityFromUuid(minedDrop) == null
+                        && cobblestoneDrops().isEmpty() && !player.inventory.hasItemStack(new ItemStack(Blocks.COBBLESTONE)))
+                    + " returned=" + (Math.abs(player.posX - oldX) < 0.01) + " play=" + play);
+                TimeWalkConfig.stop.durationSeconds = 0;
+                state.rewind().resetView();
+                play = prepare = 0;
+            }
+            case 1260 -> activate(TemporalMode.STOPPED);
+            case 1270 -> world.setBlockState(edit, Blocks.GLOWSTONE.getDefaultState());
+            case 1290 -> {
+                log("frozen pending=" + state.deferred(world).size());
+                activate(TemporalMode.REWINDING);
+            }
+            case 1360 -> {
+                log("frozen restored=" + (world.getBlockState(edit).getBlock() == Blocks.STONE)
+                    + " clearedInPlayback=" + clearedWhileRewinding + " play=" + play);
                 done = true;
             }
+        }
+        if (t >= 1290 && state.mode() == TemporalMode.REWINDING && state.deferred(world).isEmpty()) {
+            clearedWhileRewinding = true;
+        }
+        if (t > 735 && play > 0 && !checkedTemperature && state.mode() == TemporalMode.NORMAL) {
+            checkedTemperature = true;
+            log("after rewind temperature=" + temperature() + " thirst=" + thirst());
         }
         if (t >= 151 && bench < WARM + N) measure();
         if (state.mode() == TemporalMode.PREPARING_REWIND) prepare++;
         if (state.mode() == TemporalMode.REWINDING) play++;
+    }
+
+    private Set<UUID> cobblestoneDrops() {
+        var drops = new HashSet<UUID>();
+        for (var entity : world.loadedEntityList) {
+            if (entity instanceof EntityItem item && !item.isDead
+                && item.getItem().getItem() == net.minecraft.item.Item.getItemFromBlock(Blocks.COBBLESTONE)) {
+                drops.add(item.getUniqueID());
+            }
+        }
+        return drops;
     }
 
     private void checkExternal(String type, String key) throws ReflectiveOperationException {
@@ -308,6 +412,16 @@ public final class Probe {
         } catch (ClassNotFoundException absent) {
             log(key + " missing");
         }
+    }
+
+    private Object temperatureData() throws ReflectiveOperationException {
+        return Class.forName("com.charles445.simpledifficulty.api.SDCapabilities")
+            .getMethod("getTemperatureData", net.minecraft.entity.player.EntityPlayer.class).invoke(null, player);
+    }
+
+    private int temperature() throws ReflectiveOperationException {
+        var data = temperatureData();
+        return (int) data.getClass().getMethod("getTemperatureLevel").invoke(data);
     }
 
     private int thirst() {
@@ -330,7 +444,7 @@ public final class Probe {
     private void report(String name, Entity target) {
         log(name + " prepare=" + prepare + " play=" + play + " end=" + state.mode()
             + " restored=" + world.getEntityFromUuid(target.getUniqueID()) + " fire=" + world.getBlockState(fire)
-            + " edit=" + world.getBlockState(edit) + " item=" + world.getEntityFromUuid(dropped)
+            + " fireScheduled=" + world.isUpdateScheduled(fire, Blocks.FIRE) + " edit=" + world.getBlockState(edit) + " item=" + world.getEntityFromUuid(dropped)
             + " inventory=" + player.inventory.getStackInSlot(2) + " name=" + player.inventory.getStackInSlot(3).getDisplayName()
             + " data=" + pigs.get(1).getEntityData().getInteger("test"));
         play = prepare = 0;

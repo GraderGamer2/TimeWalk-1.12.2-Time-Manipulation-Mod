@@ -4,7 +4,11 @@
 
 Use `./gradlew build` with Java 25. The tests cover exact fractional tick rates, phase resets, the 200-frame cap, ten-second expiration, eviction by memory budget, oversized frame rejection and retaining the contiguous sequence validated for playback. The build also compiles Mixin injection points, generates the refmap and produces the installable SRG JAR.
 
-## Reference Cleanroom pack
+## Testing 0.5.0-alpha
+
+The unit suite also covers mutable save trees, the nesting limit, unchanged and partially shared tick lists, replacement ticks at the same position and 150 randomized comparisons against an identity-based reference. Run `./gradlew benchmarkQueue` for a separate timing test. See the [benchmark report](BENCHMARKS.md) for gameplay checks, the newer pack and reproduction steps.
+
+## Earlier reference Cleanroom pack
 
 This pack uses Minecraft 1.12.2, Cleanroom 0.7.17-alpha, Java 25, and a six-chunk vanilla view distance. The recent Rewind reports used a 512 MiB history budget. Use the exact mod versions below when reproducing a report and record the subset that actually ran in each test.
 

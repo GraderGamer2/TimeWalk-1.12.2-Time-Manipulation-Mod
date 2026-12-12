@@ -29,7 +29,34 @@ The recorder treats the state present when a chunk first reaches the player as i
 
 The chunk provider keeps normal unload requests pending for up to 256 chunks that the stored history needs. Each request can wait up to ten seconds during forward time. During playback, the remaining frames determine which requests continue waiting. A player returning to a chunk or Forge taking responsibility for it cancels the delayed request. The normal provider saves and unloads the chunk when the delay ends. If a chunk unloads outside that mechanism, the recorder discards history through the latest frame that needs it and keeps the newer complete frames.
 
-The recorder stores a vanilla mount and each passenger in the same frame and validates their riding links before applying changes. It interrupts history when a riding link changes or a mount or passenger cannot be captured. World and player lifecycle changes and incomplete transactions also interrupt history. Rewind is limited to a session with one local player. The recorder accepts supported world state with other mods installed and breaks the history at unsupported world state, open workbenches, transient crafting slots, player riding or sleeping, weather entities, and pending deferred damage. Entity AI path caches, village data, world RNG, advancement state, arbitrary mod capabilities and external I/O still need dedicated treatment. Take backups before using an alpha build on an existing world.
+The recorder stores a registered mount and each passenger in the same frame and validates their riding links before applying changes. It interrupts history when a riding link changes or a mount or passenger cannot be captured. World and player lifecycle changes and incomplete transactions also interrupt history. Rewind is limited to a session with one local player. The recorder accepts supported world state with other mods installed and breaks the history at unsupported world state, open workbenches, transient crafting slots, player riding or sleeping, weather entities, and pending deferred damage. Entity AI path caches, village data, world RNG, advancement state, nonserialized capabilities and external I/O still need dedicated treatment. Take backups before using an alpha build on an existing world.
+
+## Code map
+
+| File under `src/main/java/timewalk` | Responsibility |
+| --- | --- |
+| `world/TemporalServer.java` | Apply watch requests, schedule ticks, handle the owner and broadcast status. |
+| `rewind/RewindEngine.java` | Track observed chunks, world generation, unloads and the recording and playback lifecycle. |
+| `rewind/RewindState.java` | Validate registry IDs and save records, capture the world and compare pending ticks. |
+| `rewind/RewindFrame.java` | Compute the changes in a single dimension, their chunk dependencies and their budget estimate. |
+| `rewind/PlayerSnapshot.java` | Capture and restore player data. Keep watch preferences and the chosen hotbar slot independent. |
+| `rewind/RewindPlayback.java` | Project the recorded sequence, validate one frame, find a safe position and apply or roll back. |
+| `engine/History.java` | Evict old or oversized frames and keep complete stretches of history. |
+| `client/ClientTimeline.java` | Control visual timing, poses and movement interpolation. |
+
+## Save data and compatibility
+
+The recorder accepts registered blocks, entities whose save ID matches their class and UUID, and registered tiles with matching IDs and coordinates. Capture copies changed NBT trees before keeping them. Mod writers and item stacks can reuse mutable tags. Never attach a live tag to a stored frame or give a stored tree directly to a reader that can edit it. Entity age is stored separately so identical save data can be shared.
+
+Plain vanilla chests have a shortcut limited to recorder requests. Every slot must match the saved item, count and damage. Tagged stacks, attached capabilities and custom items go through the normal serializer. Ordinary game saves still use the normal writer. If another mod replaces the chest call site, the optional wrapper can be skipped.
+
+Block events and deferred updates are ordered separately. A completed frame shares a read-only queue with the checkpoint. If a chunk enters or leaves the observed area, `SnapshotQueue` detaches the checkpoint before editing it. Repeated updates at a position retain their order and count.
+
+Scheduled entries arrive in sorted order. A common prefix can be skipped by object identity. The remaining merge checks time, priority and the unique tick ID. Equality by position and block alone loses reschedules. Initial population entries stay outside the reversible changes.
+
+Player capabilities use the Forge dispatcher. Restore only changed keys. A provider appearing or disappearing interrupts the sequence. Data stored elsewhere needs its own guard. The server watches dirty notifications on the known Universal Coins ledger, Mo' Creatures pet data and Advanced Rocketry wireless data. It also compares the player's research marker. A write starts a new timeline. This does not cover third-party databases or every storage network.
+
+On a serializer exception the recorder drops incomplete history and waits 20 ticks before retrying. An application exception triggers a rollback attempt and closes Rewind for that session. Keep restoration on the server thread. Any new support for an inventory, fluid or energy transfer needs a test that accounts for both ends.
 
 ## Artwork
 

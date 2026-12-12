@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0-alpha
+
+- Record registered modded blocks, tiles and mobs in observed chunks. Preserve player capability data and keep in-place item and entity tag changes out of earlier frames.
+- Detect shared ledger, pet, research and wireless data changes. Restart local history after incompatible transactions. Retry after a temporary serialization failure.
+- Skip empty activation frames. Keep the preparation pause and sequential 1× playback.
+- Reuse unchanged save data, compare scheduled updates in order and reduce repeated checks during normal play. Protect pickup rendering during camera initialization.
+- Separate capture, comparison, player state and playback. Add regression tests, a queue benchmark and an optional integrated-server test mod.
+
 ## 0.4.6-alpha
 
 - Freeze gameplay and display **Preparing rewind…** while validating recorded frames in batches. Show **Rewinding time (1×)** when playback starts.
