@@ -26,6 +26,7 @@ import timewalk.rewind.RewindState.Checkpoint;
 import timewalk.rewind.RewindState.Destination;
 import timewalk.rewind.RewindState.StateTag;
 import timewalk.rewind.RewindState.WorldSnapshot;
+import timewalk.world.DeferredUpdate;
 import timewalk.world.TemporalServer;
 
 import java.util.Collections;
@@ -218,10 +219,19 @@ public final class RewindEngine {
                     rememberInitialTick(tick);
                 }
             }
-            before.blockEvents().addAll(BlockEvents.copy(world).stream()
-                .filter(event -> chunkKey(event.getPosition()) == key).toList());
-            before.deferred().addAll(state.deferred(world).stream()
-                .filter(update -> RewindState.updateChunk(world, update) == key).toList());
+            for (var event : BlockEvents.copy(world)) {
+                if (chunkKey(event.getPosition()) == key) {
+                    before.blockEvents().add(event);
+                }
+            }
+            for (var update : state.pendingUpdates(world)) {
+                if (RewindState.updateChunk(world, update) == key) {
+                    if (!(update instanceof DeferredUpdate.Neighbor)) {
+                        throw new Boundary("timewalk.history.unsupported");
+                    }
+                    before.deferred().add(update);
+                }
+            }
         } catch (Boundary invalid) {
             boundary(invalid.key);
         } catch (RuntimeException failure) {

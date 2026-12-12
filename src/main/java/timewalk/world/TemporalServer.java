@@ -24,6 +24,8 @@ import timewalk.rewind.RewindEngine;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -387,6 +389,12 @@ public final class TemporalServer {
         } finally {
             applyingDeferred = wasApplying;
         }
+    }
+
+    /** Server-thread iteration only. Capture filters this view into its own checkpoint. */
+    public Collection<DeferredUpdate> pendingUpdates(WorldServer world) {
+        var queue = deferred.get(world);
+        return queue == null ? List.of() : Collections.unmodifiableCollection(queue);
     }
 
     public List<DeferredUpdate> deferred(WorldServer world) {

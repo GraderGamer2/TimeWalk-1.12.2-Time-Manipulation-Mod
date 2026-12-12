@@ -209,8 +209,8 @@ final class RewindState {
 
     record WorldSnapshot(Clock clock, Map<UUID, StateTag> entities, Set<UUID> loadedEntities,
                          Long2ObjectOpenHashMap<StateTag> tiles,
-                         List<NextTickListEntry> scheduled, List<BlockEventData> blockEvents,
-                         List<DeferredUpdate> deferred) {
+                         List<NextTickListEntry> scheduled, SnapshotQueue<BlockEventData> blockEvents,
+                         SnapshotQueue<DeferredUpdate> deferred) {
         static WorldSnapshot capture(TemporalServer state, WorldServer world, LongPredicate visible, Budget budget,
                                      WorldSnapshot previous) {
             if (((WorldAccess) world).getWeatherEffects().stream().anyMatch(entity -> visible.test(chunkKey(entity.getPosition())))) {
@@ -256,24 +256,15 @@ final class RewindState {
                     throw new Boundary("timewalk.history.state_changed");
                 }
             }
-            List<BlockEventData> blockEvents = new ArrayList<>();
-            for (var event : BlockEvents.copy(world)) {
+            var events = BlockEvents.copy(world);
+            var blockEvents = new SnapshotQueue<BlockEventData>(Math.min(MAX_SCHEDULED, events.size()));
+            for (var event : events) {
                 if (visible.test(chunkKey(event.getPosition()))) {
                     checkUpdate(event.getBlock(), blockEvents.size());
                     blockEvents.add(event);
                 }
             }
-            List<DeferredUpdate> deferred = new ArrayList<>();
-            for (var update : state.deferred(world)) {
-                if (!visible.test(updateChunk(world, update))) {
-                    continue;
-                }
-                if (!(update instanceof DeferredUpdate.Neighbor neighbor)) {
-                    throw new Boundary("timewalk.history.unsupported");
-                }
-                checkUpdate(neighbor.block(), deferred.size());
-                deferred.add(update);
-            }
+            var deferred = captureDeferred(state, world, visible);
             var pending = ((WorldServerAccess) world).getPendingTickListEntriesTreeSet();
             List<NextTickListEntry> scheduled = new ArrayList<>(Math.min(1024, pending.size()));
             Block lastBlock = null;
@@ -289,6 +280,35 @@ final class RewindState {
             budget.retain(128 + 64L * (scheduled.size() + blockEvents.size() + deferred.size()));
             return new WorldSnapshot(Clock.capture(world), entities, loadedEntities, tiles, scheduled, blockEvents, deferred);
         }
+    }
+
+    private static SnapshotQueue<DeferredUpdate> captureDeferred(TemporalServer state, WorldServer world,
+                                                                  LongPredicate visible) {
+        var updates = state.pendingUpdates(world);
+        var snapshot = new SnapshotQueue<DeferredUpdate>(Math.min(MAX_SCHEDULED, updates.size()));
+        Block lastBlock = null;
+        long lastChunk = 0;
+        boolean inView = false;
+        boolean first = true;
+        for (var update : updates) {
+            long key = updateChunk(world, update);
+            if (first || key != lastChunk) {
+                first = false;
+                lastChunk = key;
+                inView = visible.test(key);
+            }
+            if (inView) {
+                if (!(update instanceof DeferredUpdate.Neighbor neighbor)) {
+                    throw new Boundary("timewalk.history.unsupported");
+                }
+                if (lastBlock != neighbor.block() || snapshot.size() >= MAX_SCHEDULED) {
+                    checkUpdate(neighbor.block(), snapshot.size());
+                    lastBlock = neighbor.block();
+                }
+                snapshot.add(update);
+            }
+        }
+        return snapshot;
     }
 
     private static void checkUpdate(Block block, int count) {

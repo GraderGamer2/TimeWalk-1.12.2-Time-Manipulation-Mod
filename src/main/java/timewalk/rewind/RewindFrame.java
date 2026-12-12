@@ -70,13 +70,24 @@ record RewindFrame(WorldDelta delta, StateTag playerBefore, long playerChunk, lo
     }
 
     record QueueChange<T>(List<T> before, List<T> after, LongSet positions, ToLongFunction<T> positionOf) {
-        static <T> QueueChange<T> between(List<T> before, List<T> after, ToLongFunction<T> positionOf) {
+        static <T> QueueChange<T> between(SnapshotQueue<T> older, SnapshotQueue<T> newer, ToLongFunction<T> positionOf) {
+            List<T> before = older.freeze();
+            List<T> after = newer.freeze();
             if (before.equals(after)) {
                 return new QueueChange<>(List.of(), List.of(), LongSets.EMPTY_SET, positionOf);
             }
             var positions = new LongOpenHashSet();
-            Stream.concat(before.stream(), after.stream()).forEach(update -> positions.add(positionOf.applyAsLong(update)));
-            return new QueueChange<>(List.copyOf(before), List.copyOf(after), positions, positionOf);
+            // During Stop, the older queue is usually a prefix of the newer one.
+            for (int i = 0; i < after.size(); i++) {
+                positions.add(positionOf.applyAsLong(after.get(i)));
+            }
+            for (int i = 0; i < before.size(); i++) {
+                T entry = before.get(i);
+                if (i >= after.size() || entry != after.get(i)) {
+                    positions.add(positionOf.applyAsLong(entry));
+                }
+            }
+            return new QueueChange<>(before, after, positions, positionOf);
         }
 
         boolean differs() {
@@ -84,7 +95,16 @@ record RewindFrame(WorldDelta delta, StateTag playerBefore, long playerChunk, lo
         }
 
         boolean matchesAfter(List<T> current) {
-            return !differs() || after.equals(current.stream().filter(this::contains).toList());
+            if (!differs()) {
+                return true;
+            }
+            int index = 0;
+            for (T entry : current) {
+                if (contains(entry) && (index == after.size() || !after.get(index++).equals(entry))) {
+                    return false;
+                }
+            }
+            return index == after.size();
         }
 
         List<T> replace(List<T> current, boolean reverse) {
@@ -129,7 +149,7 @@ record RewindFrame(WorldDelta delta, StateTag playerBefore, long playerChunk, lo
                                   Long2ObjectOpenHashMap<BlockBefore> dirtyBlocks,
                                   Set<NextTickListEntry> initialTicks) {
             var chunks = new Long2ObjectOpenHashMap<Object>();
-            var changedBlocks = new Long2ObjectOpenHashMap<Change<IBlockState>>();
+            var changedBlocks = new Long2ObjectOpenHashMap<Change<IBlockState>>(dirtyBlocks == null ? 0 : dirtyBlocks.size());
             if (dirtyBlocks != null) {
                 for (var entry : dirtyBlocks.long2ObjectEntrySet()) {
                     BlockPos pos = BlockPos.fromLong(entry.getLongKey());
@@ -172,7 +192,7 @@ record RewindFrame(WorldDelta delta, StateTag playerBefore, long playerChunk, lo
                     entities.put(id, new Change<>(null, next));
                 }
             });
-            var tiles = new Long2ObjectOpenHashMap<Change<StateTag>>();
+            var tiles = new Long2ObjectOpenHashMap<Change<StateTag>>(2);
             for (var entry : before.tiles().long2ObjectEntrySet()) {
                 StateTag next = after.tiles().get(entry.getLongKey());
                 if (entry.getValue() != next && !entry.getValue().equals(next)) {
@@ -196,16 +216,11 @@ record RewindFrame(WorldDelta delta, StateTag playerBefore, long playerChunk, lo
             for (var tick : scheduled.added()) {
                 rememberChunk(world, chunks, chunkKey(tick.position));
             }
-            if (events.differs()) {
-                Stream.concat(events.before().stream(), events.after().stream()).forEach(event ->
-                    rememberChunk(world, chunks, chunkKey(event.getPosition())));
+            for (var it = events.positions().iterator(); it.hasNext(); ) {
+                rememberChunk(world, chunks, chunkKey(BlockPos.fromLong(it.nextLong())));
             }
-            if (deferred.differs()) {
-                Stream.concat(deferred.before().stream(), deferred.after().stream()).forEach(update -> {
-                    if (update instanceof DeferredUpdate.Neighbor neighbor) {
-                        rememberChunk(world, chunks, chunkKey(neighbor.position()));
-                    }
-                });
+            for (var it = deferred.positions().iterator(); it.hasNext(); ) {
+                rememberChunk(world, chunks, chunkKey(BlockPos.fromLong(it.nextLong())));
             }
             return new WorldDelta(world, chunks, new Change<>(before.clock(), after.clock()), changedBlocks, entities, tiles,
                 scheduled, events, deferred);
